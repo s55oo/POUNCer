@@ -1,6 +1,6 @@
 # POUNCer — Changelog
 
-## Next release (not released yet)
+## v0.7.249 — 2026-11-29 — no more "C" spots: a call without a digit is dropped
 
 - **Fix: spots with "C" (or "CQ", "TEST") as the callsign** reached N1MM. A
   skimmer's busted decode without a digit could not be parsed by the spot
