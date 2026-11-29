@@ -1,5 +1,14 @@
 # POUNCer — Changelog
 
+## Next release (not released yet)
+
+- **cache/published.log** - every line sent to port 10000 (N1MM's Telnet
+  window), with the UTC time, exactly as N1MM got it; at most 5 MB (+ .1).
+- **Last check before N1MM:** a line whose word after the frequency is not a
+  callsign (needs 3+ characters, a letter and a digit - "C", "CQ") is not
+  sent, whatever the spot behind it said; it goes to published.log as `NOT
+  SENT (no callsign after the frequency)` and to the traffic console.
+
 ## v0.7.249 — 2026-11-29 — no more "C" spots: a call without a digit is dropped
 
 - **Fix: spots with "C" (or "CQ", "TEST") as the callsign** reached N1MM. A

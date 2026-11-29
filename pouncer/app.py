@@ -495,6 +495,8 @@ class PouncerApp:
         # cache/nonPublishedSpots.log: wanted spots that never reached port 10000
         from .unpublished import UnpublishedLog
         self._unpub = UnpublishedLog(config.run_history_dir or "cache")
+        from . import clusterserver as _cs
+        _cs.PUBLISHED_LOG = os.path.join(config.run_history_dir or "cache", "published.log")
         self._unpub_flushed = 0.0
         self.status_queue: "queue.Queue[str]" = queue.Queue()
         self.spots: dict[tuple, Spot] = {}

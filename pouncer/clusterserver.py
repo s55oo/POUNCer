@@ -97,6 +97,35 @@ def parse_dx(line: str) -> dict | None:
             "comment": m.group(4).strip(), "action": "add", "mode": ""}
 
 
+
+_LINE_CALL = re.compile(r"DX de\s+\S+?:?\s+\d+(?:\.\d+)?\s+(\S+)")
+PUBLISHED_LOG = ""          # cache/published.log (set by the app): every line to port 10000
+PUBLISHED_MAX = 5_000_000
+
+
+def log_published(line: str, note: str = "") -> None:
+    """One line per spot sent to port 10000 (v0.7.250): UTC time, the exact
+    line N1MM got - or 'NOT SENT (why)' for one the last check stopped."""
+    if not PUBLISHED_LOG:
+        return
+    try:
+        import os
+        if os.path.exists(PUBLISHED_LOG) and os.path.getsize(PUBLISHED_LOG) > PUBLISHED_MAX:
+            os.replace(PUBLISHED_LOG, PUBLISHED_LOG + ".1")
+        with open(PUBLISHED_LOG, "a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime()) + "\t"
+                     + (note + "\t" if note else "") + line + "\n")
+    except OSError:
+        pass
+
+
+def line_call_ok(line: str) -> bool:
+    """The call in the line itself (the word after the frequency) is a
+    callsign - what N1MM will read, not only what POUNCer thinks it is."""
+    from .rbn import plausible_call
+    m = _LINE_CALL.match(line or "")
+    return bool(m) and plausible_call(m.group(1))
+
 class _Client:
     def __init__(self, sock: socket.socket, addr) -> None:
         self.sock = sock
@@ -370,8 +399,17 @@ class ClusterServer:
                     del self._dups[k]
             line = getattr(spot, "raw_line", "") or dx_line(
                 spot.spotter, spot.freq_khz, spot.dxcall, spot_comment(spot), spot.time_utc)
-            self._history.append(line)
+            if not line_call_ok(line):        # e.g. 'C': never to N1MM (v0.7.250)
+                bad = line
+                line = ""
+            else:
+                self._history.append(line)
             clients = [c for c in self.clients if c.call]
+        if not line:
+            log_published(bad, "NOT SENT (no callsign after the frequency)")
+            traffic.emit("server", "not sent - no callsign after the frequency: " + bad)
+            return False
+        log_published(line)
         data = (line + "\r\n").encode("latin-1", "replace").replace(b"\xff", b"\xff\xff")
         if traffic._sink is not None and clients:     # console open: what N1MM gets (v0.7.211)
             traffic.emit("server >", line)
