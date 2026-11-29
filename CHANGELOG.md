@@ -1,5 +1,14 @@
 # POUNCer — Changelog
 
+## Next release (not released yet)
+
+- **Fix: spots with "C" (or "CQ", "TEST") as the callsign** reached N1MM. A
+  skimmer's busted decode without a digit could not be parsed by the spot
+  collector, which then passed the line through unchanged. Now a "call"
+  without at least 3 characters, a letter and a digit is dropped before the
+  collector and never published to port 10000 (traffic console: `collector
+  C 7067.10: not a callsign - dropped`).
+
 ## v0.7.248 — 2026-11-21 — A spot over 500 Hz away is a move: always sent at once
 
 - **Frequency moves, no wait and no limit** - a station already sent in

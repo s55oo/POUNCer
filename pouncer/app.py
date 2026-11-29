@@ -293,6 +293,9 @@ def people_taken(app, src: str) -> bool:
 
 def publish_selected(app, spot) -> bool:
     """Selection already happened before list/team admission; publish once."""
+    from .rbn import plausible_call
+    if not plausible_call(getattr(spot, "dxcall", "")):
+        return False                  # never 'C' / 'CQ' to N1MM (v0.7.249)
     dxc = getattr(app, "_dxc", None)
     ok = bool(dxc is not None and dxc.publish(spot))
     u = getattr(app, "_unpub", None)

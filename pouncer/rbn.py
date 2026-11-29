@@ -202,6 +202,13 @@ def set_spot_mode(spot: Spot, mode: str) -> None:
     spot.mode = mode
 
 
+
+def plausible_call(call: str) -> bool:
+    """A callsign has at least 3 characters with a letter AND a digit -
+    a skimmer's busted 'C' / 'CQ' / 'TEST' is not one (v0.7.249)."""
+    c = (call or "").strip().upper()
+    return len(c) >= 3 and any(ch.isalpha() for ch in c) and any(ch.isdigit() for ch in c)
+
 def parse_spot(line: str) -> Spot | None:
     """Parse one AR-Cluster style RBN spot line, or return None."""
     line = line.rstrip("\r\n")

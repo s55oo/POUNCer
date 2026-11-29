@@ -49,6 +49,10 @@ class Collector:
     @staticmethod
     def wanted(app, spot, *, check_dx=True):
         cfg = app.cfg
+        if check_dx:
+            from .rbn import plausible_call
+            if not plausible_call(spot.dxcall):
+                return False
         mode = (spot.mode or "").upper()
         role = Collector.role(cfg, spot)
         skimmer = spot.spotter.endswith("-#") or role == "local"
@@ -164,6 +168,12 @@ class Collector:
             if source in self.epochs and self.epochs[source] != epoch:
                 self.engine.reset_source(source)
             self.epochs[source] = epoch
+        from .rbn import plausible_call
+        if not plausible_call(spot.dxcall):
+            # a busted decode ('C', 'CQ', 'TEST' ...): the engine cannot parse
+            # it and would pass the line through untouched - to N1MM as call 'C'
+            traffic.emit("collector", f"{spot.dxcall} {spot.freq_khz:.2f}: not a callsign - dropped")
+            return self.drain(app, through=spot.arrived or spot.received)
         # Connection invalidation must precede any held correction evaluation.
         released = []
         if spot.history or not self.enabled:
