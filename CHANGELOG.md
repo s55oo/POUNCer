@@ -1,6 +1,6 @@
 # POUNCer — Changelog
 
-## Next release (not released yet)
+## v0.7.250 — 2026-11-29 — published.log; no line without a callsign to N1MM
 
 - **cache/published.log** - every line sent to port 10000 (N1MM's Telnet
   window), with the UTC time, exactly as N1MM got it; at most 5 MB (+ .1).
