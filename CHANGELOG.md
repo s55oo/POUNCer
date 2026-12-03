@@ -1,5 +1,16 @@
 # POUNCer — Changelog
 
+## Next release (not released yet)
+
+- **One gate for the list and port 10000:** what doesn't go to N1MM doesn't
+  go into POUNCer's list (or the phone page) either - WARC / 60 m when
+  excluded, FT8 / FT4 when not in the Spots modes (a person's spot still
+  passes, as on port 10000), and a "call" that is no callsign. A spot held
+  for PSK Reporter (FT8 window) waits in the list too and appears with its
+  send to N1MM. The list's own view filters (band, radio mode, hide worked,
+  min SNR) stay on top. Changing the Spots modes brings the last 15 min of
+  spots back at once, as the WARC / 60 m switches already did.
+
 ## v0.7.250 — 2026-11-29 — published.log; no line without a callsign to N1MM
 
 - **cache/published.log** - every line sent to port 10000 (N1MM's Telnet

@@ -268,6 +268,28 @@ def apply_unmarked_ft(app, spot) -> None:
         set_spot_mode(spot, m)
 
 
+def gate_reason(app, spot) -> str:
+    """The ONE gate (v0.7.251): a spot that would not go to port 10000 does not
+    go into POUNCer's list either - '' = in; else why not (EXCL style). The
+    list's own view filters (band, radio mode, hide worked, min SNR) stay on
+    top of this. A spot held for PSK Reporter waits in both (see _serve_held)."""
+    from .rbn import plausible_call
+    cfg = getattr(app, "cfg", None)
+    if not plausible_call(getattr(spot, "dxcall", "")):
+        return "no callsign"
+    try:
+        if cfg is not None and band_hidden(cfg, float(spot.freq_khz)):
+            return "WARC / 60 m"
+    except (TypeError, ValueError):
+        pass
+    mode = (getattr(spot, "mode", "") or "").upper()
+    if mode in traffic.DIGITAL and not person_direct(app, spot):
+        wanted = {m.upper() for m in getattr(cfg, "follow_modes", ("CW",))} & {"FT8", "FT4"}
+        if mode not in wanted:
+            return mode
+    return ""
+
+
 def person_direct(app, spot) -> bool:
     """A person's spot (no '-#') from a cluster Telnet: straight to port
     10000, any mode, no PSK Reporter hold ([cluster] people_all, v0.7.245)."""
@@ -4234,6 +4256,8 @@ class PouncerApp:
                 continue                  # the Spotted filter: not one of these stations
             if not getattr(spot, "collector_selected", False) and self._merged_dup(spot):
                 continue                  # the same spot from another source: once
+            if gate_reason(self, spot):
+                continue                  # not to port 10000 = not in the list either
             self._note_own(spot)
             apply_unmarked_ft(self, spot)
             if not person_direct(self, spot):
@@ -4266,6 +4290,8 @@ class PouncerApp:
             sf = getattr(self, "spotted_filter", None)
             if sf is not None and not sf.accept(spot.dxcall):
                 continue
+            if gate_reason(self, spot):
+                continue                  # the same gate as port 10000
             self._note_own(spot)
             apply_unmarked_ft(self, spot)
             self._check_overlap(spot)
@@ -5802,7 +5828,7 @@ class PouncerApp:
                 self._restart_listener()
             if key == "rbn.telnet_silent_minutes":
                 self._apply_rx_silent()
-            if key in ("rbn.hide_warc", "rbn.hide_60m", "rbn.hide_beacons"):
+            if key in ("rbn.hide_warc", "rbn.hide_60m", "rbn.hide_beacons", "rbn.follow_modes"):
                 self._dirty = True                # the list at once
                 readmit_spots(self)               # no longer excluded: back from the last 15 min
             if key == "cluster.trust_q" and getattr(self, "_collector", None) is not None:
@@ -6012,6 +6038,7 @@ class PouncerApp:
         own = self.own_call()
         every = band == ALL_BANDS          # phone band menu > ALL: every contest band
         selected = set(band.split(",")) if band else set()
+        held = getattr(self, "_serve_held", None) or {}
         items = [
             s for s in self.spots.values()
             if (band is None or band_from_khz(s.freq_khz) in selected
@@ -6019,6 +6046,7 @@ class PouncerApp:
             and s.mode.upper() in modes
             and not (self.cfg.hide_beacons and is_beacon(s))
             and not band_hidden(self.cfg, s.freq_khz)
+            and s.key not in held           # held from port 10000 for PSK Reporter: here too
             and (s.dxcall.upper(), band_from_khz(s.freq_khz)) not in self._removed
             and not same_station(s.dxcall, own)  # never list ourselves
         ]
