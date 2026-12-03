@@ -229,7 +229,7 @@ class Collector:
             # can replace it. Other timely queued evidence is learned first.
             released = self.drain(app, keys={key})
         receiver_wanted = self.wanted(app, spot, check_dx=False)
-        if header is not None:              # confidence evidence (v0.7.252): every receiver
+        if header is not None:              # confidence evidence (v0.7.251): every receiver
             try:
                 self.evidence.note(header.call, band_from_khz(header.frequency_hz / 1000),
                                    header.frequency_hz / 1000, header.origin,

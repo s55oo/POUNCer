@@ -1,6 +1,6 @@
 # POUNCer — Changelog
 
-## Next release (not released yet)
+## v0.7.251 — 2026-12-03 — one gate, Conf column, people's FT8 / FT4 follow Spots modes
 
 - **People's FT8 / FT4 spots follow the Spots modes.** A person's spot (no `-#`) from a cluster Telnet went to port 10000 in every mode, so with Spots modes = CW people's FT8 / FT4 spots still reached N1MM. FT8 / FT4 now need to be ticked in Spots modes for people's spots too, in the collector, the list and the port 10000 server. A person's spot with no mode word on 7074 - 7077 / 1840 - 1843 (FT8 in a CW contest) is now judged as FT8 before the gate, in the list and in the traffic console too (it went out as SSB). Other modes (SSB, RTTY ...) are unchanged.
 
@@ -14,8 +14,8 @@
   quietly, 85+ in bold.
 - **One gate for the list and port 10000:** what doesn't go to N1MM doesn't
   go into POUNCer's list (or the phone page) either - WARC / 60 m when
-  excluded, FT8 / FT4 when not in the Spots modes (a person's spot still
-  passes, as on port 10000), and a "call" that is no callsign. A spot held
+  excluded, FT8 / FT4 when not in the Spots modes (people's spots too),
+  and a "call" that is no callsign. A spot held
   for PSK Reporter (FT8 window) waits in the list too and appears with its
   send to N1MM. The list's own view filters (band, radio mode, hide worked,
   min SNR) stay on top. Changing the Spots modes brings the last 15 min of

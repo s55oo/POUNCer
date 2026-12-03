@@ -87,7 +87,7 @@ class Spot:
     source: str = ""          # "n1mm" = came from N1MM (never served back to it)
     mode_guessed: bool = False  # a person's spot without a mode word (band plan)
     quality: int = 0          # Q:n of a merged skimmer spot (S53ZO's spot-collector), 0 = none
-    confidence: int = -1      # 0 - 100 from the collector's evidence (v0.7.252), -1 = none
+    confidence: int = -1      # 0 - 100 from the collector's evidence (v0.7.251), -1 = none
     receivers: int = 0        # distinct receivers that reported him there lately
 
     raw_line: str = ""        # original wire suffix survives correction and forwarding

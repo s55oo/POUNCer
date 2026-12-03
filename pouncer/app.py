@@ -269,7 +269,7 @@ def apply_unmarked_ft(app, spot) -> None:
 
 
 def conf_text(spot) -> str:
-    """The Conf cell: 0 - 100, '' when the collector gave none (v0.7.252)."""
+    """The Conf cell: 0 - 100, '' when the collector gave none (v0.7.251)."""
     c = getattr(spot, "confidence", -1)
     return "" if c is None or c < 0 else str(c)
 

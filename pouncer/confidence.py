@@ -1,4 +1,4 @@
-"""Confidence of a spot, 0 - 100 (v0.7.252): how sure the spot collector's
+"""Confidence of a spot, 0 - 100 (v0.7.251): how sure the spot collector's
 evidence makes us that this call is really on this frequency now - read
 only, it never changes what the collector selects or sends.
 

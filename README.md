@@ -960,11 +960,11 @@ the cluster server (port 10000):
 
 **One gate** (v0.7.251): what doesn't go to port 10000 doesn't go into the
 list either - WARC / 60 m when excluded, FT8 / FT4 when not in your Spots
-modes (a person's spot still passes), a "call" that is no callsign; a spot
+modes (people's spots too), a "call" that is no callsign; a spot
 held for PSK Reporter waits in the list too. The list's own view filters
 (band, radio mode, Hide worked, Min SNR, Min Conf) stay on top.
 
-**Conf** (v0.7.252): a column in the list, 0 - 100 - how sure the spot
+**Conf** (v0.7.251): a column in the list, 0 - 100 - how sure the spot
 collector's evidence makes us that this call is on this frequency now. It
 counts the distinct receivers (skimmers / nodes, SSIDs ignored) that
 reported him within 0.5 kHz in the last 10 minutes, or the server's `Q:n`

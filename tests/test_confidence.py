@@ -1,4 +1,4 @@
-"""Confidence 0 - 100 from the spot collector's evidence (v0.7.252)."""
+"""Confidence 0 - 100 from the spot collector's evidence (v0.7.251)."""
 
 import unittest
 
