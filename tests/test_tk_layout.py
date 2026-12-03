@@ -385,7 +385,8 @@ class TkSettingsWindowTests(unittest.TestCase):
                       "Phone page", "Alerts", "Traffic console (raw data in / out)"):
             self.assertIn(label, tlabels)
         self.assertEqual(items(sub(tools, "Phone page")),
-                         ["In the browser", "QR code\u2026 (scan with the phone)", "As an app window"])
+                         ["In the browser", "QR code\u2026 (scan with the phone)", "As an app window",
+                          "Phone PIN\u2026  (off)"])
         self.assertEqual(items(sub(tools, "Alerts")), ["Pop-up (history hint + new mult)", "Sound"])
         file = menu("File")
         flabels = items(file)
