@@ -289,7 +289,7 @@ def gate_reason(app, spot) -> str:
     except (TypeError, ValueError):
         pass
     mode = (getattr(spot, "mode", "") or "").upper()
-    if mode in traffic.DIGITAL and not person_direct(app, spot):
+    if mode in traffic.DIGITAL:     # people's FT8 / FT4 too (v0.7.251)
         wanted = {m.upper() for m in getattr(cfg, "follow_modes", ("CW",))} & {"FT8", "FT4"}
         if mode not in wanted:
             return mode
@@ -298,7 +298,8 @@ def gate_reason(app, spot) -> str:
 
 def person_direct(app, spot) -> bool:
     """A person's spot (no '-#') from a cluster Telnet: straight to port
-    10000, any mode, no PSK Reporter hold ([cluster] people_all, v0.7.245)."""
+    10000, no PSK Reporter hold ([cluster] people_all, v0.7.245). Any mode
+    but FT8 / FT4: those follow the Spots modes (v0.7.251)."""
     cfg = getattr(app, "cfg", None)
     if cfg is None:
         return False
@@ -4506,8 +4507,8 @@ class PouncerApp:
         if band_hidden(self.cfg, spot.freq_khz):
             return                    # Exclude WARC / 60 m: not to port 10000 either
         mode = (spot.mode or "").upper()
-        if (mode in traffic.DIGITAL and mode not in self._digi_wanted()
-                and not person_direct(self, spot)):     # a person's spot: any mode (v0.7.245)
+        if mode in traffic.DIGITAL and mode not in self._digi_wanted():
+            # FT8 / FT4 follow the Spots modes, a person's spot too (v0.7.251)
             if getattr(spot, "source", "") != "n1mm" and dxc.relay():
                 traffic.digi_out("server", spot, "not served to port "
                                  f"{dxc.port}: {mode} spot (Spots modes: "

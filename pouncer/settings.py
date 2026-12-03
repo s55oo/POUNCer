@@ -68,9 +68,10 @@ SETTINGS: list[dict] = [
              "0 = off (only POUNCer's own receiver count). A frequency move over 500 Hz is "
              "sent at once anyway (v0.7.248)."},
     {"key": "cluster.people_all", "attr": "cluster_people_all", "kind": "bool", "live": True,
-     "group": "Cluster server", "label": "Send every person's spot (no -#), all modes",
+     "group": "Cluster server", "label": "Send every person's spot (no -#), all modes but FT8 / FT4",
      "help": "A spot by a person (spotter without '-#') from a cluster Telnet goes to port "
-             "10000 as it is, in every mode (CW, SSB, FT8, FT4, RTTY ...): no repeat window, "
+             "10000 as it is, in every mode (CW, SSB, RTTY ...); FT8 / FT4 only when ticked in "
+             "Spots modes (v0.7.251): no repeat window, "
              "no CW-conflict hold, no PSK Reporter hold, no call / frequency correction. "
              "Your Spotters / Spotted filters, Remove WARC, beacons and your own call still "
              "apply, and the same spot from several Telnets goes out once. Off = people's "

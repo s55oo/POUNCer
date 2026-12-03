@@ -40,8 +40,8 @@ class Collector:
     @staticmethod
     def person(cfg, spot):
         """A person's spot (spotter without '-#') from a cluster Telnet: sent
-        as it is, in any mode, past the collector ([cluster] people_all,
-        v0.7.245)."""
+        as it is, past the collector ([cluster] people_all, v0.7.245). Any
+        mode except FT8 / FT4, which follow the Spots modes (v0.7.251)."""
         if not getattr(cfg, "cluster_people_all", True) or getattr(spot, "history", False):
             return False
         if (spot.spotter or "").endswith("-#"):
@@ -62,8 +62,8 @@ class Collector:
             return False
         if skimmer and mode not in getattr(cfg, "follow_modes", ("CW",)):
             return False
-        if (mode in traffic.DIGITAL and mode not in getattr(cfg, "follow_modes", ("CW",))
-                and not Collector.person(cfg, spot)):
+        if mode in traffic.DIGITAL and mode not in getattr(cfg, "follow_modes", ("CW",)):
+            # FT8 / FT4 follow the Spots modes for people too (v0.7.251)
             return False
         filt = getattr(app, "spotter_filter", None)
         if filt is not None:

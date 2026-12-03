@@ -918,7 +918,8 @@ the cluster server (port 10000):
   its own 180 s repeat window (v0.7.248). Within 500 Hz it is a repeat.
   **People's spots** (`[cluster] people_all`, default on; Settings > Spots >
   Spot collector): a spot by a person (no `-#`) from a cluster Telnet goes to
-  port 10000 as it is, in every mode - past the repeat window, the CW-conflict
+  port 10000 as it is, in every mode but FT8 / FT4 (those follow the
+  Spots modes, people's spots too - v0.7.251) - past the repeat window, the CW-conflict
   and PSK Reporter holds and the corrections (the engine still learns from
   it). The Spotters / Spotted filters, Exclude WARC / 60 m / beacons and your own call
   still apply; the same spot from several Telnets goes out once (v0.7.245).
