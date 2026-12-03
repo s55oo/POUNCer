@@ -182,7 +182,7 @@ class TkSettingsWindowTests(unittest.TestCase):
         w.search_var.set("snr")
         self.root.update()
         shown = [r["item"]["key"] for r in w.rows if r["frame"].winfo_manager()]
-        self.assertEqual(sorted(shown), ["ui.min_snr", "ui.min_snr_keep_mults"])
+        self.assertEqual(sorted(shown), ["ui.min_conf", "ui.min_snr", "ui.min_snr_keep_mults"])
         w.search_var.set("zzzz nothing")
         self.root.update()
         self.assertIn("No setting matches", w.empty.cget("text"))

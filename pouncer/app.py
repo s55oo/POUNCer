@@ -6078,11 +6078,12 @@ class PouncerApp:
                 else:
                     kept.append(s)
             items = kept
-        if getattr(self.cfg, "min_conf", 0) > 0:
+        min_conf = getattr(self.cfg, "min_conf", 0)
+        if isinstance(min_conf, int) and min_conf > 0:
             kept = []
             for s in items:
                 c = getattr(s, "confidence", -1)
-                if (0 <= c < self.cfg.min_conf
+                if (0 <= c < min_conf
                         and not (self.cfg.min_snr_keep_mults and self._mults(s))):
                     weak += 1
                 else:
