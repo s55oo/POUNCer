@@ -195,7 +195,8 @@ class TkRebuildAlertTests(unittest.TestCase):
                         spotter="S53WW-#", time_utc="1200Z", received=0)
         spots = [spot("3B8X", 14025.0), spot("DL1AA", 14030.0), spot("K1AA", 14040.0),
                  spot("VP8Z", 14050.0)]
-        cols = ("time", "freq", "snr", "wpm", "call", "cont", "mult", "mode", "type", "spotter")
+        cols = ("time", "freq", "snr", "conf", "wpm", "call", "cont", "mult", "mode", "type",
+                "spotter")
         tree = ttk.Treeview(self.root, columns=cols, show="headings")
         got = []
         f = types.SimpleNamespace(

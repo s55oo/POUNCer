@@ -491,7 +491,8 @@ class TkSpotListTests(unittest.TestCase):
                         spotter="S53WW-#", time_utc="1200Z", received=0)
         spots = [spot("S50A", 14025.0), spot("K1ABC", 14030.0), spot("PHB9CBR", 14040.0, 25),
                  spot("DL1AA", 14050.0, 25)]
-        cols = ("time", "freq", "snr", "wpm", "call", "cont", "mult", "mode", "type", "spotter")
+        cols = ("time", "freq", "snr", "conf", "wpm", "call", "cont", "mult", "mode", "type",
+                "spotter")
         tree = ttk.Treeview(self.root, columns=cols, show="headings")
         tree.pack()
         tapped = []
@@ -509,7 +510,7 @@ class TkSpotListTests(unittest.TestCase):
             setattr(f, name, getattr(PouncerApp, name).__get__(f))
         f._row_key = PouncerApp._row_key            # a staticmethod
         f._rebuild()
-        rows = {tree.item(i, "values")[4]: tuple(t for t in tree.item(i, "tags") if t != "stripe")
+        rows = {tree.item(i, "values")[5]: tuple(t for t in tree.item(i, "tags") if t != "stripe")
                 for i in tree.get_children()}             # (zebra rows aside)
         self.assertEqual(tuple(rows["S50A"]), ("mult",))          # new mult
         self.assertEqual(tuple(rows["K1ABC"]), ("worked",))       # worked: grey
@@ -545,7 +546,8 @@ class TkCompactTests(unittest.TestCase):
         from pouncer.app import PouncerApp
         from pouncer.n1mm import RadioState
 
-        cols = ("time", "freq", "snr", "wpm", "call", "cont", "mult", "mode", "type", "spotter")
+        cols = ("time", "freq", "snr", "conf", "wpm", "call", "cont", "mult", "mode", "type",
+                "spotter")
         frames = {n: ttk.Frame(self.root, height=20) for n in ("header", "outer", "fkeys", "bottom")}
         tree_frame = ttk.Frame(self.root)
         frames["header"].pack(fill="x")

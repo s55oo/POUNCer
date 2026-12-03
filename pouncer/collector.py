@@ -15,6 +15,8 @@ from . import traffic
 
 class Collector:
     def __init__(self, config=None, clock=None):
+        from .confidence import Evidence
+        self.evidence = Evidence()
         self.engine = SpotProcessor(config, **({"clock": clock} if clock else {}))
         self.enabled = None
         self.epochs = {}
@@ -94,8 +96,35 @@ class Collector:
             # is evidence serialization, not a display format - lay it out
             # the same DXSpider way a real telnet line already looks.
             raw_line = dx_line(spot.spotter, freq_khz, parsed.call, self._comment(spot), spot.time_utc)
+        conf, n = self.confidence_of(parsed.call, freq_khz, corrected=parsed.call != spot.dxcall)
         return replace(spot, dxcall=parsed.call, freq_khz=freq_khz,
-                       raw_line=raw_line, collector_routed=False, collector_selected=True)
+                       raw_line=raw_line, collector_routed=False, collector_selected=True,
+                       confidence=conf, receivers=n)
+
+    def refresh(self, app, call, freq_khz):
+        """More evidence of a station already in the list: its rows' confidence
+        goes up (or down, as reports age) - no new spot, no resend."""
+        from .confidence import score
+        spots = getattr(app, "spots", None)
+        if not spots:
+            return
+        call = (call or "").upper()
+        for s in list(spots.values()):
+            if s.dxcall.upper() != call or abs(s.freq_khz - freq_khz) > 0.5:
+                continue
+            n, q, v = self.evidence.count(call, band_from_khz(s.freq_khz), s.freq_khz)
+            new = score(n, q, v, backed=n >= 2, person=not s.spotter.endswith("-#") and n == 0)
+            if new != s.confidence or n != s.receivers:
+                s.confidence, s.receivers = new, n
+                app._dirty = True
+
+    def confidence_of(self, call, freq_khz, corrected=False, person=False):
+        """(0 - 100, receivers) for this call here now - see confidence.py."""
+        from .confidence import score
+        n, q, v = self.evidence.count(call, band_from_khz(freq_khz), freq_khz)
+        basis = (self.engine.last_evaluation or {}).get("frequency_basis", "")
+        return score(n, q, v, backed=basis in ("corroborated", "gocluster"),
+                     corrected=corrected, person=person), n
 
     def _sync(self, app):
         enabled = bool(getattr(app.cfg, "cluster_merge", True))
@@ -185,7 +214,9 @@ class Collector:
             # several Telnets is merged (sent once) downstream.
             self.engine.process(source, epoch[1], self._wire(spot), admit=False,
                                 received_at=spot.arrived or spot.received)
-            outputs = [replace(spot, collector_routed=False, collector_selected=False)]                 if self.wanted(app, spot) else []
+            conf, n = self.confidence_of(spot.dxcall, spot.freq_khz, person=True)
+            outputs = [replace(spot, collector_routed=False, collector_selected=False,
+                               confidence=conf, receivers=n)] if self.wanted(app, spot) else []
             return outputs + self.drain(app, through=spot.arrived or spot.received)
         wire = self._wire(spot)
         header = parse_header(wire, self.engine.clock())
@@ -198,6 +229,15 @@ class Collector:
             # can replace it. Other timely queued evidence is learned first.
             released = self.drain(app, keys={key})
         receiver_wanted = self.wanted(app, spot, check_dx=False)
+        if header is not None:              # confidence evidence (v0.7.252): every receiver
+            try:
+                self.evidence.note(header.call, band_from_khz(header.frequency_hz / 1000),
+                                   header.frequency_hz / 1000, header.origin,
+                                   getattr(header, "quality", 0),
+                                   getattr(header, "confidence", "") == "V")
+                self.refresh(app, header.call, header.frequency_hz / 1000)
+            except Exception:  # noqa: BLE001 - evidence must not stop the spots
+                pass
         self._active = (source, wire, spot)
         try:
             outputs = self.engine.process(

@@ -955,6 +955,27 @@ the cluster server (port 10000):
 - Older config.ini with `source = rbn / telnet / http`: that one + Telnet #1
   (unless `[ssb] mode = off`).
 
+### One gate and Conf (confidence)
+
+**One gate** (v0.7.251): what doesn't go to port 10000 doesn't go into the
+list either - WARC / 60 m when excluded, FT8 / FT4 when not in your Spots
+modes (a person's spot still passes), a "call" that is no callsign; a spot
+held for PSK Reporter waits in the list too. The list's own view filters
+(band, radio mode, Hide worked, Min SNR, Min Conf) stay on top.
+
+**Conf** (v0.7.252): a column in the list, 0 - 100 - how sure the spot
+collector's evidence makes us that this call is on this frequency now. It
+counts the distinct receivers (skimmers / nodes, SSIDs ignored) that
+reported him within 0.5 kHz in the last 10 minutes, or the server's `Q:n`
+when higher: 1 receiver 35, 2 → 60, 3 → 72, 4 → 80, 5 → 85, 6 or more 90;
+GoCluster's `V` at least 85; a frequency backed by several receivers +5; a
+corrected call -15; a person's spot without skimmer evidence 60. It rises as
+more receivers report him (the row updates; nothing is resent). Click the
+Conf heading to sort; *Settings > Program > Minimum confidence* hides spots
+below a value (0 = off; new mults stay with "Min SNR: keep new mults"). It
+only reads the collector's evidence - what is selected and sent doesn't
+change.
+
 ## Country file (cty.dat)
 
 POUNCer uses its own copy of the country file - AD1C's standard `cty.dat`

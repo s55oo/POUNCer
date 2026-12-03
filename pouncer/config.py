@@ -206,6 +206,7 @@ class Config:
     sort: str = "snr"
     min_snr: int = 0             # list (window + phone): hide spots weaker than this (0 = all)
     min_snr_keep_mults: bool = True  # ... but never hide a new multiplier
+    min_conf: int = 0            # list: hide spots whose confidence is below this (0 = all)
     mark_tried: bool = True      # mark stations already tapped (called): "↻3m"
     tried_minutes: int = 30      # ... for this long after the last tap
     check_line: bool = True      # pre-contest check line in the window (+ phone warning)
@@ -440,6 +441,7 @@ def load_config(path: str) -> Config:
     cfg.sort = s("ui", "sort", cfg.sort).strip().lower()
     cfg.min_snr = max(0, min(60, i("ui", "min_snr", cfg.min_snr)))
     cfg.min_snr_keep_mults = b("ui", "min_snr_keep_mults", cfg.min_snr_keep_mults)
+    cfg.min_conf = max(0, min(99, i("ui", "min_conf", cfg.min_conf)))
     cfg.mark_tried = b("ui", "mark_tried", cfg.mark_tried)
     cfg.tried_minutes = max(1, min(720, i("ui", "tried_minutes", cfg.tried_minutes)))
     cfg.check_line = b("ui", "check_line", cfg.check_line)

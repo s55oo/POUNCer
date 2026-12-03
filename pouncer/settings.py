@@ -416,6 +416,12 @@ SETTINGS: list[dict] = [
     {"key": "ui.min_snr_keep_mults", "attr": "min_snr_keep_mults", "kind": "bool",
      "live": True, "group": "Program", "label": "Min SNR: keep new mults",
      "help": "A new multiplier is shown even when it is weaker than the minimum SNR."},
+    {"key": "ui.min_conf", "attr": "min_conf", "kind": "int", "min": 0, "max": 99,
+     "live": True, "group": "Program", "label": "Minimum confidence (Conf)",
+     "help": "Window and phone list: hide spots whose confidence (0 - 100, from the spot "
+             "collector's evidence: how many receivers heard him there, the server's Q:n, "
+             "GoCluster V, a corrected call) is below this; 0 = off (default). New mults "
+             "stay when 'Min SNR: keep new mults' is on. The Conf column shows the value."},
     {"key": "ui.mark_tried", "attr": "mark_tried", "kind": "bool",
      "live": True, "group": "Program", "label": "Mark stations already tried",
      "help": "A station you tapped (called) gets \u21bb3m = last tapped 3 min ago "
@@ -492,7 +498,7 @@ PAGES: list[tuple[str, list[tuple[str, list[str]]]]] = [
     ("Display", [
         ("Window", ["ui.layout", "ui.look", "ui.zo_mode", "ui.spot_tiles", "ui.band_lights",
                     "ui.check_line", "ui.rate_line", "ui.internet_check"]),
-        ("Spot list", ["ui.min_snr", "ui.min_snr_keep_mults", "ui.mark_tried",
+        ("Spot list", ["ui.min_snr", "ui.min_snr_keep_mults", "ui.min_conf", "ui.mark_tried",
                        "ui.tried_minutes", "scp.enabled"]),
         ("Keys", ["ui.fkeys", "ui.fkeys_half"]),
     ]),

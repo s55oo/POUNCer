@@ -268,6 +268,12 @@ def apply_unmarked_ft(app, spot) -> None:
         set_spot_mode(spot, m)
 
 
+def conf_text(spot) -> str:
+    """The Conf cell: 0 - 100, '' when the collector gave none (v0.7.252)."""
+    c = getattr(spot, "confidence", -1)
+    return "" if c is None or c < 0 else str(c)
+
+
 def gate_reason(app, spot) -> str:
     """The ONE gate (v0.7.251): a spot that would not go to port 10000 does not
     go into POUNCer's list either - '' = in; else why not (EXCL style). The
@@ -639,11 +645,11 @@ class PouncerApp:
             config.n1mm_radionr,
         )
         self.columns = (
-            "time", "freq", "snr", "wpm", "call", "cont", "mult", "mode", "type",
+            "time", "freq", "snr", "conf", "wpm", "call", "cont", "mult", "mode", "type",
             "spotter",
         )
         self.headings = {
-            "time": "Time", "freq": "Freq kHz", "snr": "SNR dB", "wpm": "WPM",
+            "time": "Time", "freq": "Freq kHz", "snr": "SNR dB", "conf": "Conf", "wpm": "WPM",
             "call": "Callsign", "cont": "Cont", "mult": "Mult", "mode": "Mode",
             "type": "Type",
             "spotter": "Spotter",
@@ -955,7 +961,7 @@ class PouncerApp:
                     ).grid(row=0, column=i, sticky="ew", padx=2)
 
         widths = {
-            "time": 70, "freq": 90, "snr": 70, "wpm": 60,
+            "time": 70, "freq": 90, "snr": 70, "conf": 50, "wpm": 60,
             "call": 130, "cont": 50, "mult": 45, "mode": 70, "type": 80,
             "spotter": 100,
         }
@@ -966,7 +972,7 @@ class PouncerApp:
             tree_frame, columns=self.columns, show="headings", selectmode="browse"
         )
         for col in self.columns:
-            anchor = ("e" if col in ("freq", "snr", "wpm")
+            anchor = ("e" if col in ("freq", "snr", "conf", "wpm")
                       else "center" if col in ("cont", "mult", "mode", "type") else "w")
             self.tree.heading(col, text=self.headings[col], command=lambda c=col: self._on_sort(c))
             self.tree.column(col, width=theme.px(widths[col]), anchor=anchor,
@@ -2284,7 +2290,7 @@ class PouncerApp:
             self.sort_reverse = not self.sort_reverse
         else:
             self.sort_col = col
-            self.sort_reverse = col in ("snr", "time", "mult")
+            self.sort_reverse = col in ("snr", "time", "mult", "conf")
         self._update_headings()
         self._update_sort_buttons()
         self._dirty = True
@@ -2312,6 +2318,8 @@ class PouncerApp:
             return lambda s: s.freq_khz
         if col == "snr":
             return lambda s: s.snr
+        if col == "conf":
+            return lambda s: getattr(s, "confidence", -1)
         if col == "wpm":
             return lambda s: s.wpm
         if col == "time":
@@ -6070,6 +6078,16 @@ class PouncerApp:
                 else:
                     kept.append(s)
             items = kept
+        if getattr(self.cfg, "min_conf", 0) > 0:
+            kept = []
+            for s in items:
+                c = getattr(s, "confidence", -1)
+                if (0 <= c < self.cfg.min_conf
+                        and not (self.cfg.min_snr_keep_mults and self._mults(s))):
+                    weak += 1
+                else:
+                    kept.append(s)
+            items = kept
         self._last_weak = weak
         if radio is None:
             self._snr_hidden = weak
@@ -6183,6 +6201,7 @@ class PouncerApp:
                     s.time_utc,
                     f"{s.freq_khz:.1f}",
                     "" if s.snr is None else s.snr,
+                    conf_text(s),
                     "" if s.wpm is None else s.wpm,
                     call_text,
                     self._continent(s.dxcall) or "",
@@ -6270,6 +6289,7 @@ class PouncerApp:
         own = self._own_mark(s) if hasattr(self, "_own_mark") else ""
         return {"freq": f"{s.freq_khz:.1f}", "call": s.dxcall,
                 "snr": "" if s.snr is None else str(s.snr),
+                "conf": conf_text(s), "conf_n": getattr(s, "confidence", -1),
                 "wpm": "" if s.wpm is None else str(s.wpm),
                 "mult": int(mults or 0), "run": runs, "rare": bool(rare),
                 "run_tip": self.run_explain(s.dxcall, run, bool(rare)) if runs else "",

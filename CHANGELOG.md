@@ -2,6 +2,14 @@
 
 ## Next release (not released yet)
 
+- **Conf (confidence) column, 0 - 100**, in the list (classic and clean):
+  how sure the spot collector's evidence makes us that the call is on that
+  frequency now - distinct receivers in the last 10 min within 0.5 kHz (or
+  the server's Q:n), GoCluster V, a backed frequency, a corrected call. It
+  rises as more receivers report him. Sortable (click Conf); *Settings >
+  Program > Minimum confidence* hides spots below it (0 = off). Read-only:
+  what the collector selects and sends doesn't change. Low values are shown
+  quietly, 85+ in bold.
 - **One gate for the list and port 10000:** what doesn't go to N1MM doesn't
   go into POUNCer's list (or the phone page) either - WARC / 60 m when
   excluded, FT8 / FT4 when not in the Spots modes (a person's spot still

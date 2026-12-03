@@ -10,7 +10,8 @@ and colour is used only where it means something:
 - the station the radio is on: a blue frame; the selected row: a yellow frame;
 - run history: R84% (⚡ yellow = a historical opportunity hint).
 
-Columns: kHz, Call, SNR, WPM, Mult, Runs, Age, Skimmer - plus Mode and Type
+Columns: kHz, Call, SNR, Conf (0 - 100, the spot collector's confidence), WPM,
+Mult, Runs, Age, Skimmer - plus Mode and Type
 only when the list holds more than one mode / a spot that isn't a CQ.
 Click a row = tap (QSY + call), a heading = sort; arrows move, Space taps,
 wheel scrolls. Same interface as ``tiles.TileList``.
@@ -31,6 +32,7 @@ COLUMNS = (
     ("freq", "kHz", 82, "e", "freq"),
     ("call", "Call", 150, "w", "call"),
     ("snr", "SNR", 52, "e", "snr"),
+    ("conf", "Conf", 50, "e", "conf"),
     ("wpm", "WPM", 52, "e", None),          # shown, not sortable
     ("mult", "Mult", 54, "w", "mult"),
     ("run", "Runs", 104, "w", None),
@@ -296,7 +298,7 @@ class RowList(ttk.Frame):
                 slot["tag_r"] = c.create_rectangle(0, 0, 0, 0, outline="", **hid)
                 slot["tag_t"] = c.create_text(0, 0, anchor="w", text="", **hid)
             else:
-                slot["texts"][col] = c.create_text(0, 0, anchor="e" if col == "snr" else anchor,
+                slot["texts"][col] = c.create_text(0, 0, anchor="e" if col in ("snr", "conf") else anchor,
                                                    text="", **hid)
             if col == "call":
                 slot["marks"] = [c.create_text(0, 0, anchor="w", text="", **hid) for _ in range(3)]
@@ -419,6 +421,11 @@ class RowList(ttk.Frame):
                     value = it.get("snr", "")
                     fill = text
                     font = cell_b if it.get("strong") and not grey else cell_f
+                elif col == "conf":
+                    value = it.get("conf", "")
+                    n = it.get("conf_n", -1)
+                    fill = muted if 0 <= n < 60 else text      # weak evidence: quiet
+                    font = cell_b if n >= 85 and not grey else cell_f
                 else:
                     value = it.get(col, "")
                     fill = muted if col in ("age", "spotter", "type") else text
