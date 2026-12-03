@@ -2,7 +2,7 @@
 
 ## Next release (not released yet)
 
-- **People's FT8 / FT4 spots follow the Spots modes.** A person's spot (no `-#`) from a cluster Telnet went to port 10000 in every mode, so with Spots modes = CW people's FT8 / FT4 spots still reached N1MM. FT8 / FT4 now need to be ticked in Spots modes for people's spots too, in the collector, the list and the port 10000 server. Other modes (SSB, RTTY ...) are unchanged.
+- **People's FT8 / FT4 spots follow the Spots modes.** A person's spot (no `-#`) from a cluster Telnet went to port 10000 in every mode, so with Spots modes = CW people's FT8 / FT4 spots still reached N1MM. FT8 / FT4 now need to be ticked in Spots modes for people's spots too, in the collector, the list and the port 10000 server. A person's spot with no mode word on 7074 - 7077 / 1840 - 1843 (FT8 in a CW contest) is now judged as FT8 before the gate, in the list and in the traffic console too (it went out as SSB). Other modes (SSB, RTTY ...) are unchanged.
 
 - **Conf (confidence) column, 0 - 100**, in the list (classic and clean):
   how sure the spot collector's evidence makes us that the call is on that

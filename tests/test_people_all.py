@@ -36,10 +36,11 @@ class PeopleAllTests(unittest.TestCase):
 
     def test_every_mode_goes_out(self):
         a, c = app(), self.collector()
-        for line in (SSB, FT8, CW):
+        for line in (SSB, CW):
             out = c.process(a, spot(line))
             self.assertEqual(len(out), 1, line)
             self.assertFalse(out[0].collector_selected)     # mirrors merged downstream
+        self.assertEqual(c.process(a, spot(FT8)), [])       # FT8 / FT4: Spots modes (v0.7.251)
 
     def test_a_repeat_by_another_person_goes_out_too(self):
         a, c = app(), self.collector()
@@ -76,7 +77,7 @@ class PeopleAllTests(unittest.TestCase):
 
 
 class ServeTests(unittest.TestCase):
-    def test_ft8_person_spot_is_served(self):
+    def test_ft8_person_spot_follows_spots_modes(self):
         from pouncer.app import PouncerApp
         sent = []
         dxc = types.SimpleNamespace(relay=lambda: True, port=10000,
@@ -86,11 +87,10 @@ class ServeTests(unittest.TestCase):
         s = spot(FT8)
         s.mode = "FT8"
         PouncerApp._serve(f, s)
-        self.assertEqual(sent, [s])
-        sk = spot("DX de DL8LAS-#: 14074.0 JH8ESQ FT8 -12 dB 1200Z")
-        sk.mode = "FT8"
-        PouncerApp._serve(f, sk)
-        self.assertEqual(sent, [s])                          # a skimmer's FT8: still out
+        self.assertEqual(sent, [])                           # people's FT8: out (v0.7.251)
+        f._digi_wanted = lambda: {"FT8"}
+        PouncerApp._serve(f, s)
+        self.assertEqual(sent, [s])                          # FT8 ticked in Spots modes: served
 
 
 if __name__ == "__main__":

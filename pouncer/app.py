@@ -4265,10 +4265,10 @@ class PouncerApp:
                 continue                  # the Spotted filter: not one of these stations
             if not getattr(spot, "collector_selected", False) and self._merged_dup(spot):
                 continue                  # the same spot from another source: once
+            apply_unmarked_ft(self, spot)     # 7074 / 1840 unmarked = FT8 first, then the gate
             if gate_reason(self, spot):
                 continue                  # not to port 10000 = not in the list either
             self._note_own(spot)
-            apply_unmarked_ft(self, spot)
             if not person_direct(self, spot):
                 self._check_overlap(spot)     # a person's spot: no PSK Reporter hold
             self.spots[spot.key] = spot
@@ -4299,10 +4299,10 @@ class PouncerApp:
             sf = getattr(self, "spotted_filter", None)
             if sf is not None and not sf.accept(spot.dxcall):
                 continue
+            apply_unmarked_ft(self, spot)
             if gate_reason(self, spot):
                 continue                  # the same gate as port 10000
             self._note_own(spot)
-            apply_unmarked_ft(self, spot)
             self._check_overlap(spot)
             self._serve(spot)
             self.spots[spot.key] = spot
@@ -4385,7 +4385,8 @@ class PouncerApp:
         A CW / SSB spot on an FT8 / FT4 frequency waits for PSK Reporter: if
         he is on FT8 / FT4 there, the line stays white (v0.7.209).
         An FT8 / FT4 spot (its mode, or a person's spot in an FT8 window) is
-        never yellow unless FT8 / FT4 is in the Spots modes (v0.7.208).
+        never yellow unless FT8 / FT4 is in the Spots modes (v0.7.208) - a
+        person's spot too (v0.7.251).
         "backup" (orange, v0.7.206) = taken only because the chosen skimmers
         are quiet and the backup skimmers are in use. A spot of my own call
         is EXCL SELF, unless [rbn] serve_own_spots is on (v0.7.233) - it
@@ -4416,19 +4417,19 @@ class PouncerApp:
                   and src.lower() in TELNETS
                   and getattr(self.cfg, f"telnet{1 if src.lower() == 'telnet' else src[-1]}_role",
                               "cluster") in ("cluster", "gocluster"))
-        if mode in traffic.DIGITAL and mode not in self._digi_wanted() and not direct:
-            return traffic.Excl(f"EXCL {mode}")   # FT8 / FT4 (its mode or the FT8 window): kept out
+        if mode in traffic.DIGITAL and mode not in self._digi_wanted():
+            return traffic.Excl(f"EXCL {mode}")   # FT8 / FT4, people's too (v0.7.251)
         if isinstance(spot, Spot) and getattr(self.cfg, "hide_beacons", False) and is_beacon(spot):
             return traffic.Excl("EXCL BCN")
         hidden = band_hidden(self.cfg, khz)
         if hidden:
             return traffic.Excl(f"EXCL {hidden}")      # Spots > Exclude WARC / 60 m
-        if direct:
-            return result                 # a person's spot: out as it is, any mode (v0.7.245)
         if spot is not None and mode == "SSB":
             ft = unmarked_ft(spot, phone_contest_of(self))
             if ft and ft not in self._digi_wanted():
                 return traffic.Excl(f"EXCL {ft} (unmarked, FT8 window)")   # 7074 / 1840 in a CW contest
+        if direct:
+            return result                 # a person's spot: out as it is (v0.7.245)
         psk = self._console_psk(call, khz, mode)
         if psk is False:
             return traffic.Excl("EXCL FT8 (PSK Reporter)")   # he is on FT8 / FT4 there
