@@ -241,6 +241,7 @@ class Config:
     # switch (off until set), "all" = every phone, no switch needed, "off" =
     # none (only this PC's browser). A team master's choice counts for all PCs.
     web_phone_control: str = "phone"
+    web_pin_key: str = ""             # phone PIN key (hex, never the PIN); "" = no PIN (v0.7.252)
     config_path: str = ""              # the config.ini that was read (settings page writes it)
     web_host: str = "0.0.0.0"
     web_port: int = 8080
@@ -532,6 +533,8 @@ def load_config(path: str) -> Config:
     cfg.web_cw_keyboard = b("web", "cw_keyboard", cfg.web_cw_keyboard)
     cfg.web_phone_control = phone_control_mode(s("web", "phone_control", cfg.web_phone_control))
     cfg.web_host = s("web", "host", cfg.web_host).strip()
+    pk = s("web", "pin_key", "").strip().lower()
+    cfg.web_pin_key = pk if len(pk) == 64 and all(c in "0123456789abcdef" for c in pk) else ""
     cfg.web_port = i("web", "port", cfg.web_port)
     cfg.cluster_server = b("cluster", "enabled", cfg.cluster_server)
     cfg.cluster_port = i("cluster", "port", cfg.cluster_port)

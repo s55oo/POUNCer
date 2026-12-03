@@ -58,6 +58,47 @@ MUTATION_PATHS = CONTROL_PATHS | frozenset((
     "/api/settings/set", "/api/restart",
 ))
 MAX_MUTATION_BODY = 8192
+PIN_PATH = "/api/pin"
+MUTATION_PATHS = MUTATION_PATHS | frozenset((PIN_PATH,))
+
+# ---- phone PIN ([web] pin_key, v0.7.252) -------------------------------------
+# Optional. With a PIN set on the PC, a phone (any device but this PC) must
+# enter it once before it may change anything (QSY, keys, CW, tune, band,
+# filters, hide, clear ...). The phone then keeps a pass: its own random id
+# plus an HMAC of that id made with the PIN's key - nothing is stored on the
+# PC, the pass survives a restart, and changing the PIN cancels every pass.
+# Only a key made from the PIN is saved (like the team password), never the
+# PIN. Wrong PINs: PIN_TRIES per device address in PIN_WINDOW_S, then it waits.
+PIN_TRIES = 5
+PIN_WINDOW_S = 300.0
+PIN_ALL_TRIES = 30      # wrong PINs from all addresses together in PIN_WINDOW_S
+_PHONE_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def pin_key(pin: str) -> bytes:
+    """The key from the PIN - only this is stored ([web] pin_key, hex)."""
+    import hashlib
+    pin = (pin or "").strip()
+    if not pin:
+        return b""
+    return hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), b"POUNCer-phone-pin", 100000)
+
+
+def phone_pass(key: bytes, phone_id: str) -> str:
+    """The pass a phone keeps after the right PIN: '<id>.<hmac>'."""
+    import hashlib
+    mac = hmac.new(key, b"phone:" + phone_id.encode("ascii"), hashlib.sha256).hexdigest()[:40]
+    return phone_id + "." + mac
+
+
+def pass_ok(key: bytes, value: str) -> bool:
+    """Is this a valid pass for the PIN's key?"""
+    if not key or not value or not value.isascii() or "." not in value:
+        return False
+    phone_id = value.split(".", 1)[0]
+    if not _PHONE_ID.match(phone_id):
+        return False
+    return hmac.compare_digest(value, phone_pass(key, phone_id))
 _CW_CHARS = re.compile(r"[^A-Z0-9 /?.,=+\-@!():;'\"<>&]")
 
 
@@ -3070,15 +3111,67 @@ MUTATION_CLIENT_JS = """
     }
     return mutationTokenPromise;
   }
+  // Phone PIN (v0.7.252): with a PIN set on the PC, this phone enters it once
+  // and keeps the pass it gets (this browser only; a new PIN on the PC asks again).
+  const PASS_KEY = 'pouncer.phonePass', ID_KEY = 'pouncer.phoneId';
+  let phonePassMem = null, phoneIdMem = null, pinAsking = null;
+  function store(k, v) {
+    try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {}
+  }
+  function stored(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function phonePass() { return phonePassMem || stored(PASS_KEY) || ''; }
+  function phoneId() {
+    let id = phoneIdMem || stored(ID_KEY);
+    if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+      const b = new Uint8Array(18);
+      crypto.getRandomValues(b);
+      id = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+      store(ID_KEY, id);
+    }
+    phoneIdMem = id;
+    return id;
+  }
+  async function askPin() {
+    if (pinAsking) return pinAsking;
+    pinAsking = (async () => {
+      let note = 'This phone needs the PIN set on the PC (Tools > Phone page > Phone PIN).';
+      for (let i = 0; i < 3; i++) {
+        const pin = window.prompt(note + '\\n\\nPIN:');
+        if (pin == null || pin === '') return false;
+        const body = new URLSearchParams({pin: pin, id: phoneId()}).toString();
+        const r = await fetch('/api/pin', {
+          method: 'POST', cache: 'no-store', credentials: 'same-origin',
+          headers: {'X-POUNCer-Token': await mutationToken(false),
+                    'Content-Type': 'application/x-www-form-urlencoded'},
+          body: body
+        });
+        let j = {};
+        try { j = await r.json(); } catch (e) {}
+        if (j.ok) { phonePassMem = j.pass || ''; store(PASS_KEY, phonePassMem || null); return true; }
+        if (j.error_code === 'csrf') { await mutationToken(true); i--; continue; }
+        if (j.error_code === 'pin_wait') { window.alert('POUNCer: ' + j.error); return false; }
+        note = 'Wrong PIN - try again.';
+      }
+      return false;
+    })().finally(() => { pinAsking = null; });
+    return pinAsking;
+  }
   async function mutationFetch(url) {
-    const send = async refresh => fetch(url, {
-      method: 'POST', cache: 'no-store', credentials: 'same-origin',
-      headers: {'X-POUNCer-Token': await mutationToken(refresh)}
-    });
+    const send = async refresh => {
+      const h = {'X-POUNCer-Token': await mutationToken(refresh)};
+      const p = phonePass();
+      if (p) h['X-POUNCer-Phone'] = p;
+      return fetch(url, {method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: h});
+    };
     let r = await send(false);
     // A restarted server has a new token. Retry only a rejected token, before
     // any callback ran; never retry a control that may already have executed.
     if (r.status === 403 && (await r.clone().json()).error_code === 'csrf') r = await send(true);
+    // No / old pass: nothing ran yet - ask for the PIN once, then send again.
+    if (r.status === 403 && (await r.clone().json()).error_code === 'pin') {
+      phonePassMem = null; store(PASS_KEY, null);
+      if (await askPin()) r = await send(false);
+    }
     return r;
   }
 """
@@ -3122,6 +3215,9 @@ class _Server(ThreadingHTTPServer):
         self.on_cw = None  # phone CW keyboard (set_cw_handler)
         self.on_min_snr = None  # phone SNR button (set_min_snr_handler)
         self.on_reconnect = on_reconnect
+        self.pin_key = b""                 # phone PIN ([web] pin_key): b"" = off
+        self.pin_fails: dict = {}          # address -> [times of wrong PINs]
+        self.pin_lock = threading.Lock()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -3149,9 +3245,58 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _control_fields(self) -> dict:
         """For the page: may this client control N1MM, and must every phone
-        (no switch needed - 'all' on the PC / team master)."""
+        (no switch needed - 'all' on the PC / team master); 'pin' = this
+        device needs the phone PIN (once) before it may change anything."""
         return {"control_ok": self._control_ok(),
-                "control_all": getattr(self.server, "phone_control", "phone") == "all"}
+                "control_all": getattr(self.server, "phone_control", "phone") == "all",
+                "pin": self._pin_needed()}
+
+    def _pin_needed(self) -> bool:
+        """A PIN is set on the PC and this isn't the PC itself."""
+        return bool(getattr(self.server, "pin_key", b"")) and not self._local_client()
+
+    def _pin_passed(self) -> bool:
+        """No PIN needed, or this request carries a valid phone pass."""
+        if not self._pin_needed():
+            return True
+        passes = self.headers.get_all("X-POUNCer-Phone", [])
+        return len(passes) == 1 and pass_ok(self.server.pin_key, passes[0].strip())
+
+    def _pin_try(self, parsed) -> None:
+        """POST /api/pin (pin, id): the right PIN gives this phone its pass."""
+        srv = self.server
+        key = getattr(srv, "pin_key", b"")
+        if not key:
+            self._send_json({"ok": True, "pass": "", "pin": False})
+            return
+        q = parse_qs(parsed.query)
+        pin = (q.get("pin") or [""])[0]
+        phone_id = (q.get("id") or [""])[0]
+        if not _PHONE_ID.match(phone_id):
+            self._send_json({"ok": False, "error": "bad phone id"}, 400)
+            return
+        ip = (self.client_address[0] or "?") if self.client_address else "?"
+        now = time.time()
+        with srv.pin_lock:
+            for k in list(srv.pin_fails):
+                srv.pin_fails[k] = [t for t in srv.pin_fails[k] if now - t < PIN_WINDOW_S]
+                if not srv.pin_fails[k]:
+                    del srv.pin_fails[k]
+            mine = len(srv.pin_fails.get(ip, ()))
+            total = sum(len(v) for v in srv.pin_fails.values())
+            if mine >= PIN_TRIES or total >= PIN_ALL_TRIES:
+                self._send_json({"ok": False, "error": "too many wrong PINs - wait 5 minutes",
+                                 "error_code": "pin_wait"}, 429)
+                return
+            good = hmac.compare_digest(pin_key(pin), key)
+            if not good:
+                srv.pin_fails.setdefault(ip, []).append(now)
+        if not good:
+            log.warning("web: wrong phone PIN from %s", ip)
+            self._send_json({"ok": False, "error": "wrong PIN", "error_code": "pin_wrong"}, 403)
+            return
+        log.info("web: phone PIN accepted from %s", ip)
+        self._send_json({"ok": True, "pass": phone_pass(key, phone_id), "pin": True})
 
     def _local_client(self) -> bool:
         ip = (self.client_address[0] or "") if self.client_address else ""
@@ -3278,6 +3423,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({'ok': False, 'error': 'control from phones is off on the PC '
                                                    '([web] phone_control)'}, 403)
             return
+        if parsed.path != PIN_PATH and not self._pin_passed():
+            self._send_json({'ok': False, 'error': 'this phone needs the PIN set on the PC '
+                                                   '(Tools > Phone page > Phone PIN)',
+                             'error_code': 'pin'}, 403)
+            return
         lengths = self.headers.get_all('Content-Length', [])
         try:
             size = int(lengths[0]) if len(lengths) == 1 else 0
@@ -3329,6 +3479,9 @@ class _Handler(BaseHTTPRequestHandler):
             seen[self.client_address[0]] = time.time()
         except Exception:  # noqa: BLE001
             pass
+        if parsed.path == PIN_PATH:
+            self._pin_try(parsed)
+            return
         if parsed.path in ("/help", "/help.html"):
             body = HELP_HTML.replace("__VERSION__", __version__).encode("utf-8")
             self._send(200, body, "text/html; charset=utf-8")
@@ -3648,6 +3801,13 @@ class WebServer:
         elif mode is False:
             mode = "off"
         self._httpd.phone_control = mode if mode in ("phone", "all", "off") else "phone"
+
+    def set_pin_key(self, key: bytes) -> None:
+        """Phone PIN ([web] pin_key, v0.7.252): b"" = off. A new key cancels
+        every phone's pass (each asks for the new PIN once)."""
+        self._httpd.pin_key = bytes(key or b"")
+        with self._httpd.pin_lock:
+            self._httpd.pin_fails.clear()
 
     def set_cw_handler(self, fn) -> None:
         """Phone CW keyboard: fn(op, text, n, radio=...)."""

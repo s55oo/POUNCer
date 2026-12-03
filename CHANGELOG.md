@@ -1,5 +1,17 @@
 # POUNCer — Changelog
 
+## Next release (not released yet)
+
+- **Phone PIN** (*Tools > Phone page > Phone PIN…*): optional. With a PIN
+  set, a phone or other PC must enter it once before it may control or
+  change anything - QSY, F-keys, ENTER, CW keyboard, tune, band, filters,
+  hide, clear, remote settings. The phone asks at its first such tap and
+  remembers the pass in that browser (also after restarts); a new PIN
+  cancels every pass. Only a key made from the PIN is saved (`[web]
+  pin_key`), never the PIN. 5 wrong PINs from one device in 5 minutes (30
+  from all together): it waits. The PC's own browser never needs it.
+  Without a PIN everything works as before.
+
 ## v0.7.251 — 2026-12-03 — one gate, Conf column, people's FT8 / FT4 follow Spots modes
 
 - **People's FT8 / FT4 spots follow the Spots modes.** A person's spot (no `-#`) from a cluster Telnet went to port 10000 in every mode, so with Spots modes = CW people's FT8 / FT4 spots still reached N1MM. FT8 / FT4 now need to be ticked in Spots modes for people's spots too, in the collector, the list and the port 10000 server. A person's spot with no mode word on 7074 - 7077 / 1840 - 1843 (FT8 in a CW contest) is now judged as FT8 before the gate, in the list and in the traffic console too (it went out as SSB). Other modes (SSB, RTTY ...) are unchanged.

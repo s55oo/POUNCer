@@ -216,6 +216,17 @@ team) and UDP 12079 (team); everything else is outgoing.
   phone or other PC can (POUNCer refuses it, HTTP 403). In a team the
   **master's** choice counts for all POUNCers. The browser on the PC itself
   always can.
+* **Phone PIN** (*Tools > Phone page > Phone PIN…*, v0.7.252) - optional.
+  With a PIN set, a phone or other PC must enter it once before it may
+  change anything (tap / QSY, F-keys, ENTER, CW keyboard, tune, band,
+  filters, hide, clear, remote settings); it asks at the first such tap and
+  then remembers it in that browser - also after POUNCer restarts. A new
+  PIN cancels every phone's pass (each asks once more); empty = off. Only a
+  key made from the PIN is saved (`[web] pin_key`), never the PIN itself.
+  5 wrong PINs from one device: it waits 5 minutes. Each PC of a team has
+  its own PIN. The browser on the PC itself never needs it. Recommended
+  whenever someone you don't trust can reach the network (shared Wi-Fi,
+  ZeroTier with guests).
 * **Keyboard F-keys** - with the POUNCer window active, F1-F12 (and Enter,
   if it is one of the set keys) go straight to N1MM: POUNCer focuses the
   Entry Window and presses the key there, so the message is sent

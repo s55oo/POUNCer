@@ -1168,6 +1168,9 @@ class PouncerApp:
         phone.add_command(label="In the browser", command=self._open_browser)
         phone.add_command(label="QR code\u2026 (scan with the phone)", command=self._show_phone_qr)
         phone.add_command(label="As an app window", command=self._open_app_window)
+        phone.add_separator()
+        phone.add_command(label=self._phone_pin_label(), command=self._phone_pin)
+        self._pin_menu = (phone, phone.index("end"))
         tools.add_cascade(label="Phone page", menu=phone)
         # history hint + new mult alert: pop-up and sound, each on its own
         self.alert_popup_var = tk.BooleanVar(value=bool(self.cfg.alert_popup))
@@ -6723,6 +6726,55 @@ class PouncerApp:
         except OSError as exc:
             log.warning("[team] master not saved: %s", exc)
 
+    # ---- phone PIN (Tools > Phone page > Phone PIN...) -------------------------
+
+    def _phone_pin_label(self) -> str:
+        return "Phone PIN\u2026  (" + ("ON \u2714" if getattr(self.cfg, "web_pin_key", "") else "off") + ")"
+
+    def _phone_pin(self) -> None:
+        """Set / change / remove the phone PIN: typed twice; only a key made
+        from it is saved ([web] pin_key), never the PIN. With a PIN, each
+        phone enters it once before it may change anything; this PC never
+        needs it. A new PIN: every phone asks once more (v0.7.252)."""
+        from tkinter import messagebox, simpledialog
+        from .web import pin_key
+        pin = simpledialog.askstring(
+            "POUNCer - phone PIN",
+            "PIN for phones (4 - 12 characters, digits are fine).\n"
+            "Each phone enters it once; this PC never needs it.\n"
+            "Empty = no PIN (off).", show="*", parent=self.root)
+        if pin is None:
+            return
+        pin = pin.strip()
+        if pin:
+            if not 4 <= len(pin) <= 12:
+                messagebox.showwarning("POUNCer", "The PIN must have 4 - 12 characters - nothing "
+                                       "changed.", parent=self.root)
+                return
+            again = simpledialog.askstring("POUNCer - phone PIN", "Once more:", show="*",
+                                           parent=self.root)
+            if (again or "").strip() != pin:
+                messagebox.showwarning("POUNCer", "The two PINs differ - nothing changed.",
+                                       parent=self.root)
+                return
+        key = pin_key(pin)
+        self.cfg.web_pin_key = key.hex()
+        try:
+            set_ini_value(self.cfg.config_path, "web", "pin_key", key.hex())
+        except OSError as exc:
+            messagebox.showwarning("POUNCer", f"Not saved: {exc}", parent=self.root)
+        if self.web is not None:
+            self.web.set_pin_key(key)
+        log.info("phone PIN %s", "set" if key else "removed")
+        menu, idx = getattr(self, "_pin_menu", (None, None))
+        if menu is not None:
+            menu.entryconfigure(idx, label=self._phone_pin_label())
+        messagebox.showinfo(
+            "POUNCer", ("Phone PIN set. Each phone asks for it once, at its first tap, "
+                        "key or CW - phones that had control before ask too."
+                        if key else "Phone PIN off: phones control as before "
+                        "([web] phone_control)."), parent=self.root)
+
     # ---- team password (Team > Team password...) -----------------------------
 
     def _team_pw_label(self) -> str:
@@ -6932,6 +6984,8 @@ class PouncerApp:
             self.web.set_min_snr_handler(self._web_min_snr)
             self.web.set_phone_control(self.cfg.web_phone_control)
             self._pc_applied = self.cfg.web_phone_control
+            if getattr(self.cfg, "web_pin_key", ""):
+                self.web.set_pin_key(bytes.fromhex(self.cfg.web_pin_key))
             self.web.set_settings_provider(
                 lambda: {"items": settingsmod.current(self.cfg), "path": self.cfg.config_path},
                 self._save_setting_web,
