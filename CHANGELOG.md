@@ -1,6 +1,6 @@
 # POUNCer — Changelog
 
-## Next release (not released yet)
+## v0.7.252 — 2026-12-03 — phone PIN
 
 - **Phone PIN** (*Tools > Phone page > Phone PIN…*): optional. With a PIN
   set, a phone or other PC must enter it once before it may control or

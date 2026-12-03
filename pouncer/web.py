@@ -2000,6 +2000,10 @@ PC, <i>Settings &gt; Phone page &gt; Phones may control N1MM</i>
 <b>all</b> = every phone at once (no switch needed), <b>off</b> = no phone, whatever
 its switch says. In a team the <b>master</b>'s choice counts for every POUNCer.
 The browser on the PC itself always can.</p>
+<p><b>Phone PIN</b> (set on the PC: <i>Tools &gt; Phone page &gt; Phone PIN&hellip;</i>):
+with a PIN, this page asks for it once - at the first tap, key or CW - and then
+remembers it in this browser. A new PIN on the PC: it asks once more. 5 wrong
+PINs: wait 5 minutes.</p>
 
 <h2>Top row</h2>
 <dl>
