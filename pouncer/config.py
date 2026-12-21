@@ -250,7 +250,7 @@ class Config:
     cluster_port: int = 10000
     cluster_relay: bool = True      # pass the real cluster through to the client (N1MM)
     cluster_merge: bool = True      # receiver-aware selection for list, team and port 10000
-    cluster_contest_cw: bool = False
+    cluster_contest_cw: bool = True
     cluster_trust_q: int = 3        # [cluster] trust_q: Q:n from this on = call confirmed; 0 = off
     cluster_people_all: bool = True  # [cluster] people_all: people's spots (no -#) all out, any mode
     touch_view: bool = False  # open the phone page in the default browser at start

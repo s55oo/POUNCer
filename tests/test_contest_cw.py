@@ -129,26 +129,6 @@ class ContestTests(unittest.TestCase):
         self.now += 100
         self.assertTrue(self.send('JA1ABC', 'K1A', 7040))
 
-    def test_live_toggle_keeps_repeat_window_and_merge_off_bypasses(self):
-        app = types.SimpleNamespace(cfg=Config())
-        collector = Collector(clock=lambda: self.now)
-        def send(call):
-            spot = parse_spot(f'DX de K1A-#: 7030 {call} CW 18 dB 35 WPM CQ 0608Z')
-            spot.received = self.now
-            return collector.process(app, spot)
-        self.assertTrue(send('JA1ABC'))
-        app.cfg.cluster_contest_cw = True
-        self.assertFalse(send('JA1ABC'))
-        self.assertEqual(collector.engine.last_evaluation['reason'], 'repeat')
-        self.assertFalse(send('JA2ABC'))
-        self.assertTrue(collector.engine.cw_history)
-        app.cfg.cluster_contest_cw = False
-        self.assertTrue(send('JA2ABC'))
-        self.assertFalse(collector.engine.cw_history)
-        app.cfg.cluster_contest_cw = True
-        app.cfg.cluster_merge = False
-        self.assertTrue(send('JA3ABC'))
-
     def test_hopper_and_revisit_are_band_specific(self):
         self.engine.config['contest_cw'] = True
         for freq in (7010, 7020, 7030, 7040):
@@ -161,15 +141,28 @@ class ContestTests(unittest.TestCase):
         self.assertFalse(self.send('JA1ABC', 'K1A', 7010))
         self.assertTrue(self.send('JA1ABC', 'K2B', 7010))
 
+    def test_default_cw_filter_and_merge_bypass(self):
+        from pouncer.app import PouncerApp
+        app = types.SimpleNamespace(cfg=Config())
+        collector = Collector(PouncerApp._collector_policy(app), clock=lambda: self.now)
+        spot = parse_spot('DX de K1A-#: 7030 JA1ABC CW 18 dB 35 WPM CQ 0608Z')
+        spot.received = self.now
+        self.assertFalse(collector.process(app, spot))
+        self.assertEqual(collector.engine.last_evaluation['reason'], 'cw-awaiting-confirmation')
+        app.cfg.cluster_merge = False
+        self.assertTrue(collector.process(app, spot))
+        self.assertNotIn('cluster.contest_cw', settings.BY_KEY)
+
     def test_settings_and_filtered_confirmation_on_move(self):
         from pouncer.app import PouncerApp
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'config.ini'
             path.write_text('[spot_processing]\ncw_max_entries = 8192\n')
             cfg = load_config(str(path))
-            self.assertFalse(cfg.cluster_contest_cw)
-            self.assertTrue(settings.save(cfg, str(path), 'cluster.contest_cw', 'true')['ok'])
-            cfg = load_config(str(path))
+            self.assertTrue(cfg.cluster_contest_cw)
+            path.write_text('[cluster]\ncontest_cw = false\n')
+            override = types.SimpleNamespace(cfg=load_config(str(path)))
+            self.assertFalse(Collector(PouncerApp._collector_policy(override)).engine.config['contest_cw'])
         app = types.SimpleNamespace(cfg=cfg, spotter_filter=types.SimpleNamespace(
             accept=lambda rx: rx.startswith('K1')))
         collector = Collector(PouncerApp._collector_policy(app), clock=lambda: self.now)

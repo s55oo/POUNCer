@@ -135,12 +135,6 @@ class Collector:
             self.selected.clear()
             self.deferred.clear()
             self.cw_waiting.clear()
-        # A settings save may run on the web thread. Change evidence stores
-        # here on the UI thread, preserving repeat episodes and local holds.
-        contest = getattr(app.cfg, "cluster_contest_cw", self.engine.config["contest_cw"])
-        if contest != self.engine.config["contest_cw"]:
-            self.engine.config["contest_cw"] = contest
-            self.engine.cw_history.clear()
         self.engine.admission = lambda obs, call, frequency: self._admission(app, obs, call, frequency)
         self.enabled = enabled
         self.cw_waiting.prune(self.engine.clock())

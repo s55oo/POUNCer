@@ -1134,9 +1134,6 @@ class PouncerApp:
         self._merge_var = tk.BooleanVar(value=bool(getattr(self.cfg, "cluster_merge", True)))
         spots.add_checkbutton(label="Receiver-aware spot collection (list, team, port 10000)",
                               variable=self._merge_var, command=lambda: self._toggle_merge())
-        self._contest_cw_var = tk.BooleanVar(value=bool(getattr(self.cfg, "cluster_contest_cw", False)))
-        spots.add_checkbutton(label="Contest CW filter (requires receiver-aware collection)",
-                              variable=self._contest_cw_var, command=lambda: self._toggle_contest_cw())
         # Spots > Trust DXSpider quality: Q:2+ / Q:3+ / off ([cluster] trust_q, v0.7.240)
         trust = tk.Menu(spots, tearoff=False)
         self._trust_q_var = tk.IntVar(value=int(getattr(self.cfg, "cluster_trust_q", 3)))
@@ -3077,9 +3074,6 @@ class PouncerApp:
         mv = getattr(self, "_merge_var", None)
         if mv is not None:
             mv.set(bool(getattr(c, "cluster_merge", True)))
-        cv = getattr(self, "_contest_cw_var", None)
-        if cv is not None:
-            cv.set(bool(getattr(c, "cluster_contest_cw", False)))
         tv = getattr(self, "_trust_q_var", None)
         if tv is not None:
             tv.set(int(getattr(c, "cluster_trust_q", 3)))
@@ -3106,17 +3100,6 @@ class PouncerApp:
         self._collector = None  # discard episodes and pending holds on policy change
         self.status_label.configure(text="Spot collection: " + (
             "receiver-aware collection on" if new else "processing off"))
-
-    def _toggle_contest_cw(self) -> None:
-        result = self._save_setting("cluster.contest_cw", self._contest_cw_var.get())
-        self._contest_cw_var.set(self.cfg.cluster_contest_cw)
-        if not result.get("ok"):
-            message = result.get("error", "Could not save the contest CW filter")
-        elif self.cfg.cluster_contest_cw and not self.cfg.cluster_merge:
-            message = "Turn on receiver-aware spot collection to use the contest CW filter"
-        else:
-            message = "Contest CW filter " + ("on" if self.cfg.cluster_contest_cw else "off")
-        self.status_label.configure(text=message)
 
     def _menu_source(self, key: str) -> None:
         self._set_source(key)

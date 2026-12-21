@@ -57,13 +57,8 @@ SETTINGS: list[dict] = [
      "help": "Suppress repeats for 180 seconds on the list, team and port 10000. "
              "Moves over 500 Hz start a new window. Near a CW run, require 2 to 5 "
              "independent receivers depending on how recently and widely the runner "
-             "was heard. Mirrors count once."},
-    {"key": "cluster.contest_cw", "attr": "cluster_contest_cw", "kind": "bool", "live": True,
-     "group": "Cluster server", "label": "Contest CW filter",
-     "help": "Requires receiver-aware collection. On clear frequencies, wait for a second "
-             "skimmer, trusted confirmation or evidence of a steady run. Hold calls hopping "
-             "across four or more frequencies in 15 minutes without returning. A single "
-             "report of weak DX may never appear. Off by default."},
+             "was heard. Mirrors count once. By default, CW spots on clear frequencies "
+             "need confirmation or a steady run. Isolated weak signals may be missed."},
     {"key": "cluster.trust_q", "attr": "cluster_trust_q", "kind": "int", "min": 0, "max": 99,
      "live": True, "group": "Cluster server", "label": "Trust DXSpider quality from Q:",
      "help": "A cluster spot with Q:n (DXSpider: n different skimmers heard it) from this "
@@ -544,7 +539,7 @@ PAGES: list[tuple[str, list[tuple[str, list[str]]]]] = [
                      "rbn.skimmer_quiet_minutes", "rbn.telnet_silent_minutes",
                      "rbn.http_backup", "rbn.hamqth_backup"]),
         ("SSB", ["ssb.follow_radio_mode", "ssb.pskreporter"]),
-        ("Spot collector", ["cluster.contest_cw", "cluster.trust_q", "cluster.people_all"]),
+        ("Spot collector", ["cluster.trust_q", "cluster.people_all"]),
         ("Spotters - who heard it", ["filter.mode", "rbn.spotter", "filter.dxcc",
                                      "filter.zones", "filter.conts"]),
         ("Spotted - who was heard", ["spotted.mode", "spotted.calls", "spotted.dxcc",

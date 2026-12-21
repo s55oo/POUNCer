@@ -908,7 +908,7 @@ same checks as a discovery. Upstream Q tags do not create votes.
 `_cw_run` uses a sliding frequency window to find the strongest competing
 call. A new call on that channel needs two to five independent receivers.
 After a minute without a fresh report of the competing call, two suffice.
-The optional `[cluster] contest_cw` filter checks independent reports,
+The `[cluster] contest_cw` filter defaults to on and checks independent reports,
 frequency stability and revisits per band. `cw_reports` retains receiver
 evidence for the conflict window. `cw_history` retains compact frequency
 observations for 15 minutes while the contest filter is enabled. Both

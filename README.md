@@ -915,8 +915,7 @@ the cluster server (port 10000):
   skimmer within a minute) - e.g. RBN and HTTP both on.
 - **Receiver-aware spot collection** (Spots menu, `[cluster] merge`, on by
   default) replaces the earlier 30-second/Q:n output merge. POUNCer's list,
-  team and port 10000 use the same selected callsigns and frequencies. The
-  default policy passes the first discovery on a clear frequency. Repeats
+  team and port 10000 use the same selected callsigns and frequencies. Repeats
   share a 180-second window. A move over 500 Hz starts a new window once
   admitted. Mirrors and numeric SSIDs of the same receiver count once.
   Reports excluded by the Spotters filter may supply evidence without
@@ -931,15 +930,16 @@ the cluster server (port 10000):
   shows the competing call and the number of receivers needed. The settings
   are `cw_conflict_seconds`, `cw_conflict_hz` and `cw_max_entries` (32,768
   entries per CW evidence store).
-- **Spots > Contest CW filter** (`[cluster] contest_cw`, off by default)
-  adds a check on clear frequencies and moves. Enable **Receiver-aware spot
-  collection** first. Two skimmers within 300 Hz and 120 seconds, or trusted
+- **CW on clear frequencies and moves.** Receiver-aware collection applies
+  the contest filter by default. Two skimmers within 300 Hz and 120 seconds, or trusted
   DXSpider / GoCluster confirmation, qualify a discovery. One skimmer can
   establish a run with a fresh report 90–300 seconds later within 125 Hz.
   A call heard on four or more frequencies on one band in 15 minutes without
   returning to any of them must settle on a frequency or return before it
   passes. The occupied-frequency check still applies. Isolated reports can
-  disappear completely. These rules adapt the behavior checks described in
+  disappear completely. To allow immediate first reports on clear channels,
+  set `contest_cw = false` under `[cluster]` in `config.ini` and restart.
+  These rules adapt the behavior checks described in
   [RBN by the Numbers](https://sites.google.com/view/rbn-by-the-numbers/full-page-embed).
 - Set each Telnet's **source role** in Settings > Telnet (`role` in `[telnet1]`
   .. `[telnet5]`): `cluster` (default), `local` (direct skimmer), `rbn` (raw
