@@ -58,6 +58,7 @@ class CtyUpdater:
                  fetch=None, clock=time.time) -> None:
         self.url = url or CTY_URL
         self.path = os.path.join(cache_dir or "cache", cache_name(self.url))
+        self._update_lock = threading.Lock()
         self.check_path = os.path.join(cache_dir or "cache", "cty-check.txt")
         self.n1mm_path = n1mm_path
         self.check_days = max(1.0, float(check_days))
@@ -115,6 +116,16 @@ class CtyUpdater:
             raise
 
     def check(self) -> bool:
+        with self._update_lock:
+            return self._check()
+
+    def refresh(self) -> bool:
+        """Report success for this attempt, including an unchanged response."""
+        with self._update_lock:
+            self._check()
+            return not self._retry_pending
+
+    def _check(self) -> bool:
         """Ask for a newer file; True if one was installed."""
         same_kind = (os.path.basename(self.n1mm_path).casefold()
                      == os.path.basename(self.path).casefold())

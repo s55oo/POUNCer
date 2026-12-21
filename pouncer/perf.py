@@ -25,6 +25,8 @@ at 5 MB (one old file kept): about a week at one row a minute. Stdlib only
 
 from __future__ import annotations
 
+from . import logclean
+
 import csv
 import logging
 import os
@@ -380,6 +382,7 @@ class PerfMonitor:
         self.last = row
         return row
 
+    @logclean.serialized("perf.csv")
     def write(self, row: dict) -> None:
         if self.columns is None:
             self.columns = self.BASE + [k for k in row if k not in self.BASE]

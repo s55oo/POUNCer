@@ -21,6 +21,8 @@ last minutes is our own coming back and is ignored.
 
 from __future__ import annotations
 
+from . import logclean
+
 import logging
 import queue
 import re
@@ -103,6 +105,7 @@ PUBLISHED_LOG = ""          # cache/published.log (set by the app): every line t
 PUBLISHED_MAX = 5_000_000
 
 
+@logclean.serialized("published.log")
 def log_published(line: str, note: str = "") -> None:
     """One line per spot sent to port 10000 (v0.7.250): UTC time, the exact
     line N1MM got - or 'NOT SENT (why)' for one the last check stopped."""

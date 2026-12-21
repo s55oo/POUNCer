@@ -110,7 +110,7 @@ class RunHistoryTests(unittest.TestCase):
 
             def fetch(url):
                 urls.append(url)
-                if url.endswith(shard_name("OH2BH")):
+                if url.endswith(shard_name("OH2BH") + ".gz"):
                     return shard_bytes
                 return cabrillo([7001 + i for i in range(40)]).encode()  # all S&P
 
@@ -121,7 +121,7 @@ class RunHistoryTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertEqual(rh.get("OH2BH", "CQWWCW", "CW")["run"], 0)
-            self.assertEqual(urls, ["X/SH6/" + shard_name("OH2BH"), "X/CQWW/cw/2025/oh2bh.log"])
+            self.assertEqual(urls, ["X/SH6/" + shard_name("OH2BH") + ".gz", "X/CQWW/cw/2025/oh2bh.log"])
             # a new instance reads the disk cache: no downloads
             urls.clear()
             again = RunHistory(os.path.join(d, "cache"), fetch=fetch, base_url="X/")
@@ -136,6 +136,7 @@ class RunHistoryTests(unittest.TestCase):
             con = sqlite3.connect(shard)
             con.execute("CREATE TABLE logs (path TEXT, callsign TEXT, contest TEXT,"
                         " year INTEGER, mode TEXT, season TEXT, subcontest TEXT, detail TEXT)")
+            con.execute("INSERT INTO logs(path,callsign,year) VALUES ('other.log','OTHER',2025)")
             con.commit()
             con.close()
             with open(shard, "rb") as fh:
@@ -454,24 +455,19 @@ class SaveThrottleTests(unittest.TestCase):
     contest start learns dozens of calls a minute (100+ MB written before)."""
 
     def test_many_learnt_calls_one_write_then_flush(self) -> None:
-        import json as _json
         import tempfile
         from unittest import mock
         from pouncer import runhist as rhmod
         with tempfile.TemporaryDirectory() as d:
             rh = rhmod.RunHistory(os.path.join(d, "cache"), fetch=lambda u: b"", base_url="X/")
             rh.SAVE_EVERY_S = 3600
-            writes = []
-            real = rhmod.os.replace
-            with mock.patch.object(rhmod.os, "replace",
-                                   side_effect=lambda a, b: (writes.append(b), real(a, b))):
+            with mock.patch.object(rhmod.historydb, "save", wraps=rhmod.historydb.save) as writes:
                 for i in range(50):
                     with rh._lock:
-                        rh._results[f"K{i}AA|CQWWCW|CW"] = {"run": i}
+                        rh._learn(f"K{i}AA|CQWWCW|CW", {"run": i})
                     rh._save()
-                self.assertEqual(len(writes), 1)          # the first one; the rest wait
+                self.assertEqual(writes.call_count, 1)          # the first one; the rest wait
                 rh.flush()                                # exit: the rest goes in
-                self.assertEqual(len(writes), 2)
-            with open(rh._file, encoding="utf-8") as fh:
-                self.assertEqual(len(_json.load(fh)), 50)
+                self.assertEqual(writes.call_count, 2)
+            self.assertEqual(len(rhmod.historydb.load(rh._file)), 50)
             self.assertIsNone(rh._save_timer)

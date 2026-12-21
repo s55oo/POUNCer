@@ -24,6 +24,8 @@ older half moves to nonPublishedSpots.log.1).
 
 from __future__ import annotations
 
+from . import logclean
+
 import collections
 import logging
 import os
@@ -137,6 +139,7 @@ class UnpublishedLog:
             self._write(lines)
         return len(lines)
 
+    @logclean.serialized("nonPublishedSpots.log")
     def _write(self, lines: list) -> None:
         if not self.path:
             return

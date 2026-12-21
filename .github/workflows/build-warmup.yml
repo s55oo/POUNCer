@@ -6,10 +6,13 @@ name: Build warm-up list
 # (server/warmlist.py). Published as assets of the release "warmup", which
 # POUNCer downloads at start ([ui] warmup).
 
-# Built once (the archive's logs for these contests don't change); run it
-# again by hand ("Run workflow") e.g. after a new contest's logs are published.
+# Leave time for both assets to publish before Friday's client checks.
 on:
+  schedule:
+    - cron: "17 19 * * 4"
   workflow_dispatch:
+
+concurrency: build-warmup
 
 permissions:
   contents: write

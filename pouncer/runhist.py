@@ -10,8 +10,8 @@ for a few hours provides a historical opportunity hint, not a departure forecast
 Stations that never sent a log are covered by the archive's reconstructed
 logs (built from other stations' logs; a lower bound, marked ``rec``).
 
-Lookups run in background threads and are cached on disk, so each shard and
-each call is fetched only once. No internet / no logs = no info.
+Lookups run in background threads and are cached on disk, with weekly revalidation
+and a one-day limit on negative results. No internet / no logs = no info.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
+from . import historydb, weekly
 from .urgency import (HOURS_CAP as RARE_HOURS, RUN_THRESHOLD as RARE_RUN_PCT,
                       ARCHIVE_PREFIXES as CONTESTS)
 
@@ -87,7 +88,8 @@ def pick_logs(
     for pool, rec in ((real, False), (rebuilt, True)):
         for want in ((lambda r: r[1] == contest and r[3] == mode),
                      (lambda r: r[3] == mode)):
-            hits = sorted((r for r in pool if want(r)), key=lambda r: r[2] or 0, reverse=True)
+            # Compact shards may assign different row IDs. Break ties by stable path.
+            hits = sorted((r for r in pool if want(r)), key=lambda r: (r[2] or 0, r[0]), reverse=True)
             if hits:
                 return [r[0] for r in hits[:MAX_LOGS]], rec
     return [], False
@@ -239,22 +241,32 @@ class RunHistory:
         self.cache_dir = cache_dir
         self.base_url = base_url
         self._fetch = fetch or self._http_get
-        # v5: run % per band, hours also from logs without frequencies
-        self._file = os.path.join(cache_dir, "runhist5.json")
+        self._download_fetch = fetch
+        self._file = os.path.join(cache_dir, "runhist.sqlite")
         self._lock = threading.Lock()
-        # "CALL|CONTEST|MODE" -> {"run": %, "hours": h, "rec": bool} or None
-        self._results: dict[str, dict | None] = {}
         self._revision = 0
         self._asked: set[str] = set()
-        self._queue: queue.Queue = queue.Queue()
+        self._queue = queue.Queue()
+        self._sources = {}
+        self._dirty = set()
+        self._retry = {}
+        self._index_retry = {}
+        self._index_version = {}
+        self._reading = threading.local()
+        self._warm_locks = {kind: threading.Lock() for kind in ("CW", "SSB")}
+        self._generation = 0
         try:
-            with open(self._file, encoding="utf-8") as fh:
-                self._results = {  # older caches stored just the run %
-                    k: ({"run": v} if isinstance(v, int) else v)
-                    for k, v in json.load(fh).items()
-                }
-        except (OSError, ValueError):
-            pass
+            rows = historydb.load(self._file)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            log.warning("History cache unreadable: %s", exc)
+            rows = {}
+        self._results = {k: v for k, (v, _) in rows.items()}
+        self._stamps = {k: t for k, (_, t) in rows.items()}
+        self._by_index = {}
+        for key in self._stamps:
+            self._by_index.setdefault(shard_name(key.split("|", 1)[0]), set()).add(key)
+        if not os.path.exists(self._file):
+            self._dirty.update(rows)
         # Optional run list server (server/runlist.py): whole contest list in
         # one request, so most calls are known before they are ever spotted.
         self.server = server.rstrip("/")
@@ -262,9 +274,7 @@ class RunHistory:
         self.warm_status = ""  # e.g. "23456 stations known in advance"
         self._lists: dict[tuple, threading.Event] = {}
         self._save_lock = threading.Lock()
-        # saving: the whole file (MBs) is rewritten, so at most every
-        # SAVE_EVERY_S - not once per learnt call (the contest start learns
-        # dozens a minute: 100+ MB written a minute before)
+        # Batch incremental SQLite writes during bursts of spots.
         self._saved_at = float("-inf")     # never saved yet: the first save goes at once
         self._save_timer: threading.Timer | None = None
         self._fetch_slots = threading.BoundedSemaphore(FETCH_PARALLEL)
@@ -274,12 +284,12 @@ class RunHistory:
         for i in range(WORKERS):
             threading.Thread(target=self._worker, name=f"runhist{i}", daemon=True).start()
 
-    def warm_up(self, url: str = WARMUP_URL, max_age_days: float = 30,
+    def warm_up(self, url: str = WARMUP_URL, max_age_days: float = 7,
                 ssb_url: str | None = WARMUP_SSB_URL) -> None:
         """In the background: load the ready-made warm-up lists (run % and
         hours for every station of the big contests, built on GitHub) - the
         CW one and, separately, the SSB one - from the cache, and download a
-        fresh one if it is missing or older than ``max_age_days``."""
+        fresh one when missing, due on Friday or older than ``max_age_days``."""
         lists = [("CW", url, "warm.sqlite", "warm-up.txt")]
         if ssb_url:
             lists.append(("SSB", ssb_url, "warm-ssb.sqlite", "warm-up-ssb.txt"))
@@ -287,29 +297,30 @@ class RunHistory:
             threading.Thread(target=self._warm_one, args=(kind, u, name, txt, max_age_days),
                              name=f"warmup-{kind}", daemon=True).start()
 
-    def _warm_one(self, kind: str, url: str, name: str, txt: str, max_age_days: float) -> None:
+    def _warm_one(self, kind: str, url: str, name: str, txt: str, max_age_days: float) -> bool:
+        with self._warm_locks[kind]:
+            return self._refresh_warm(kind, url, name, txt, max_age_days)
+
+    def _refresh_warm(self, kind, url, name, txt, max_age_days):
         path = os.path.join(self.cache_dir, name)
-        if os.path.exists(path):
+        if os.path.exists(path) and path not in self._sources:
             self._load_warm(path, downloaded=False, kind=kind, txt=txt)
-        fresh = os.path.exists(path) and (
-            time.time() - os.path.getmtime(path) < max_age_days * 86400)
-        if fresh and _has_bands(path):
-            return              # (a list from before per-band run % is replaced at once)
+        now = time.time()
+        checked = weekly.read_stamp(path + ".checked")
+        if (max_age_days > 0 and path in self._sources and not weekly.due(checked, now)
+                and now - checked < max_age_days * 86400 and _has_bands(path)):
+            return True
         try:
-            data = self._fetch(url)
-            if not data.startswith(b"SQLite format 3"):
-                raise ValueError("not a SQLite file")
-            os.makedirs(self.cache_dir, exist_ok=True)
-            with open(path + ".part", "wb") as fh:
-                fh.write(data)
-            os.replace(path + ".part", path)
-        except Exception as exc:  # offline etc.: keep what we have
-            if not os.path.exists(path):
-                self._set_warm(kind, None, f"warm-up download failed: {exc}")
+            historydb.download(url, path, self._download_fetch, warm=True)
+            if not self._load_warm(path, downloaded=True, url=url, max_age_days=max_age_days,
+                                   kind=kind, txt=txt):
+                return False
+            weekly.write_stamp(path + ".checked", now)
+            return True
+        except Exception as exc:
+            self._set_warm(kind, None, f"warm-up download failed: {exc}")
             log.info("warm-up %s download from %s failed: %s", kind, url, exc)
-            return
-        self._load_warm(path, downloaded=True, url=url, max_age_days=max_age_days,
-                        kind=kind, txt=txt)
+            return False
 
     def _set_warm(self, kind: str, n: int | None, text: str) -> None:
         """One list's state -> ``warm_status`` for all, e.g. "CW 46044 + SSB
@@ -329,18 +340,18 @@ class RunHistory:
                 self.warm_status = "; ".join(bad)
 
     def _load_warm(self, path: str, downloaded: bool, url: str = "",
-                   max_age_days: float = 30, kind: str = "CW",
-                   txt: str = "warm-up.txt") -> None:
+                   max_age_days: float = 7, kind: str = "CW",
+                   txt: str = "warm-up.txt") -> bool:
         """Load a warm-up list; status shows when it was downloaded. After a
         new download also write ``txt`` next to it (what, when, from where)."""
         n = self.load_run_list(path)
         if not n:
             self._set_warm(kind, None, "list unreadable")
-            return
+            return False
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
         self._set_warm(kind, n, when)
         if not downloaded:
-            return
+            return True
         info = {}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -350,8 +361,7 @@ class RunHistory:
                 con.close()
         except sqlite3.Error:
             pass
-        refresh = time.strftime("%Y-%m-%d", time.localtime(
-            os.path.getmtime(path) + max_age_days * 86400))
+        refresh = time.strftime("%Y-%m-%d UTC", time.gmtime(weekly.next_friday(time.time())))
         lines = [
             f"POUNCer warm-up list ({kind})",
             f"Downloaded:  {when}",
@@ -360,7 +370,7 @@ class RunHistory:
             f"Years:       {info.get('years', '?')}",
             f"Built:       {info.get('built', '?')}",
             f"From:        {url}",
-            f"Next check:  {refresh} (downloaded again after that)",
+            f"Next check:  {refresh} (checked again after that)",
             f"File:        {os.path.basename(path)} (delete it to download again)",
         ]
         try:
@@ -369,6 +379,8 @@ class RunHistory:
                 fh.write("\n".join(lines) + "\n")
         except OSError as exc:
             log.info("%s: %s", txt, exc)
+
+        return True
 
     def load_run_list(self, path: str) -> int:
         """Load a ready-made run list (runlist.sqlite from server/runlist.py):
@@ -390,6 +402,8 @@ class RunHistory:
                     sel += ", bands FROM warm" if "bands" in cols else ", NULL FROM warm"
                     rows = []
                     for c, ct, m, r, h, rec, bands in con.execute(sel):
+                        if not all(isinstance(k, str) and k for k in (c, ct, m)):
+                            raise ValueError("Invalid warm list key")
                         value = {"run": r, "hours": h, "rec": bool(rec), "history_contests": [ct]}
                         if unrounded:
                             value["hours_unrounded"] = True
@@ -398,7 +412,7 @@ class RunHistory:
                                 per_band = json.loads(bands)
                             except ValueError:
                                 per_band = None
-                            if per_band:
+                            if isinstance(per_band, dict) and per_band:
                                 value["bands"] = per_band
                         rows.append((c, ct, m, value))
                 else:                 # runlist.sqlite (server/runlist.py)
@@ -408,22 +422,29 @@ class RunHistory:
                         " AND contest = r.contest AND mode = r.mode)")]
             finally:
                 con.close()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, ValueError, TypeError) as exc:
             log.warning("run list %s unreadable: %s", path, exc)
             return 0
+        if not rows:
+            return 0
         with self._lock:
-            changed = False
-            for call, contest, mode, value in rows:
-                key = f"{call.upper()}|{contest}|{mode}"
+            incoming = {f"{c.upper()}|{ct}|{m}": v for c, ct, m, v in rows}
+            for key, value in incoming.items():
                 old = self._results.get(key)
-                if (isinstance(old, dict) and old.get("hours_unrounded") is not True
-                        and (value.get("hours_unrounded") is True or
-                             ("history_contests" not in old and "history_contests" in value))):
-                    self._results[key] = value   # replace legacy numbers, never relabel them
-                    changed = True
-                else:
-                    changed |= key not in self._results
-                    self._results.setdefault(key, value)
+                if old and old.get("hours_unrounded") and not value.get("hours_unrounded"):
+                    incoming[key] = old  # never downgrade precise minutes to legacy rounded data
+            old_keys = self._sources.get(path, set())
+            changed = old_keys != incoming.keys() or any(
+                self._results.get(k) != v for k, v in incoming.items())
+            for key in old_keys - incoming.keys():
+                self._results.pop(key, None)
+            for key, value in incoming.items():
+                if key in self._stamps:
+                    del self._stamps[key]
+                    self._by_index[shard_name(key.split("|", 1)[0])].discard(key)
+                    self._dirty.add(key)
+                self._results[key] = value
+            self._sources[path] = set(incoming)
             if changed:
                 self._revision += 1
         if not getattr(self, "_warm_states", None):
@@ -431,14 +452,20 @@ class RunHistory:
         log.info("run list %s: %d entries", path, len(rows))
         return len(rows)
 
+    def _learn(self, key, value):
+        self._results[key] = value
+        self._stamps[key] = time.time()
+        self._by_index.setdefault(shard_name(key.split("|", 1)[0]), set()).add(key)
+        self._dirty.add(key)
+
     def merge(self, data: dict) -> int:
         """Take results learned elsewhere (team peers); never overwrites."""
         added = 0
         with self._lock:
             for key, value in data.items():
                 if isinstance(key, str) and key.count("|") == 2 and key not in self._results:
-                    if value is None or isinstance(value, dict):
-                        self._results[key] = value
+                    if isinstance(value, dict):
+                        self._learn(key, value)
                         added += 1
             if added:
                 self._revision += 1
@@ -449,13 +476,21 @@ class RunHistory:
     def snapshot(self) -> dict:
         """Everything known (for a team peer that just joined)."""
         with self._lock:
-            return dict(self._results)
+            now = time.time()
+            return {k: v for k, v in self._results.items() if v is not None and self._fresh(k, now)}
 
     @property
     def revision(self) -> int:
         """Change counter for main-thread presentation; never invokes Tk."""
         with self._lock:
             return self._revision
+
+    def _fresh(self, key, now):
+        if key not in self._results:
+            return False
+        stamp = self._stamps.get(key)
+        return stamp is None or (not weekly.due(stamp, now) and
+                                 (self._results[key] is not None or now - stamp < 86400))
 
     def get(self, call: str, n1mm_contest: str, mode: str,
             band: str | None = None) -> dict | None:
@@ -473,32 +508,37 @@ class RunHistory:
         contest, amode = archive_target(n1mm_contest, mode)
         key = f"{call.upper()}|{contest or '*'}|{amode}"
         with self._lock:
-            if key in self._results:
-                info = self._results[key]
-                if info and band and band in (info.get("bands") or {}):
-                    return {**info, "run": info["bands"][band], "band": band}
+            info = self._results.get(key)
+            if info and band and band in (info.get("bands") or {}):
+                info = {**info, "run": info["bands"][band], "band": band}
+            now = time.time()
+            if self._fresh(key, now):
+                return info
+            if self._retry.get(key, 0) > now:
                 return info
             if self.server and contest and (contest, amode) not in self._lists:
-                self._lists[(contest, amode)] = threading.Event()
-                threading.Thread(target=self._load_list, args=(contest, amode),
+                ready = self._lists[(contest, amode)] = threading.Event()
+                threading.Thread(target=self._load_list, args=(contest, amode, ready, self._generation),
                                  daemon=True).start()
             if key not in self._asked:
                 self._asked.add(key)
-                self._queue.put((key, call.upper(), contest, amode))
-        return None
+                self._queue.put((key, call.upper(), contest, amode, self._generation))
+        return info
 
-    def _load_list(self, contest: str, mode: str) -> None:
+    def _load_list(self, contest: str, mode: str, ready, generation) -> None:
         """Whole run list for a contest + mode from the run list server."""
         try:
             data = json.loads(self._fetch(
                 f"{self.server}/runs?contest={quote(contest)}&mode={quote(mode)}"
             ))
             with self._lock:
+                if generation != self._generation:
+                    return
                 changed = False
                 for call, pct in data.items():
                     key = f"{call.upper()}|{contest}|{mode}"
                     if self._results.get(key) is None:
-                        self._results[key] = {"run": pct}
+                        self._learn(key, {"run": pct})
                         changed = True
                 if changed:
                     self._revision += 1
@@ -507,29 +547,55 @@ class RunHistory:
         except Exception as exc:  # server down: per-call lookups still work
             log.info("run list server %s: %s", self.server, exc)
         finally:
-            self._lists[(contest, mode)].set()
+            ready.set()
 
     def _worker(self) -> None:
         while True:
-            key, call, contest, mode = self._queue.get()
-            loading = self._lists.get((contest, mode))
-            if loading is not None:  # list on its way: don't fetch twice
+            key, call, contest, mode, generation = self._queue.get()
+            with self._lock:
+                if generation != self._generation:
+                    continue
+                loading = self._lists.get((contest, mode))
+            if loading is not None:
                 loading.wait(15)
-                with self._lock:
-                    if key in self._results:
-                        continue
+            with self._lock:
+                if generation != self._generation:
+                    continue
+                if self._fresh(key, time.time()):
+                    self._asked.discard(key)
+                    continue
+                self._reading.version = self._index_version.get(shard_name(call), 0)
+                self._reading.stale = False
             try:
                 pct = self._lookup(call, contest, mode)
-            except Exception as exc:  # network etc.: try again next time
+            except Exception as exc:
                 log.info("run history %s: %s", call, exc)
                 with self._lock:
-                    self._asked.discard(key)
+                    if generation == self._generation:
+                        self._asked.discard(key)
+                        self._retry[key] = time.time() + 3600
                 continue
             with self._lock:
-                self._results[key] = pct
+                if generation != self._generation:
+                    continue
+                self._asked.discard(key)
+                if self._fresh(key, time.time()):
+                    continue
+                name = shard_name(call)
+                if self._reading.version != self._index_version.get(name, 0):
+                    continue  # index replaced while measuring the station's logs
+                if self._reading.stale:
+                    self._retry[key] = time.time() + 3600
+                    if pct and not self._results.get(key):
+                        self._learn(key, pct)
+                        self._stamps[key] = 0
+                        self._revision += 1
+                    continue  # stale misses and results must not propagate to peers
+                self._retry.pop(key, None)
+                self._learn(key, pct)
                 self._revision += 1
             self._save()
-            if self.on_learn is not None:  # tell the team
+            if pct is not None and self.on_learn is not None:  # tell the team
                 try:
                     self.on_learn(key, pct)
                 except Exception:
@@ -552,38 +618,98 @@ class RunHistory:
         self.flush()
 
     def flush(self) -> None:
-        """Write the file now (also at exit)."""
+        """Commit changed rows now (also at exit)."""
         with self._save_lock:
             if self._save_timer is not None:
                 self._save_timer.cancel()
                 self._save_timer = None
             self._saved_at = time.monotonic()
             with self._lock:
-                data = dict(self._results)
-            try:
-                os.makedirs(self.cache_dir, exist_ok=True)
-                # one dumps + one write (v0.7.183): json.dump writes in small
-                # chunks - 3x slower on the 6-7 MB file, and it holds the
-                # GIL, so the window waited ~300 ms every 30 s of lookups
-                text = json.dumps(data, separators=(",", ":"))
-                with open(self._file + ".part", "w", encoding="utf-8") as fh:
-                    fh.write(text)
-                os.replace(self._file + ".part", self._file)
-            except OSError:
-                pass
+                changes = {k: (self._results[k], self._stamps[k]) if k in self._stamps else None
+                           for k in self._dirty}
+                self._dirty.clear()
+            if changes:
+                try:
+                    historydb.save(self._file, changes)
+                except (OSError, sqlite3.Error):
+                    with self._lock:
+                        self._dirty.update(changes)
+                    log.exception("Could not save run history")
 
-    def _lookup(self, call: str, contest: str | None, mode: str) -> dict | None:
-        name = shard_name(call)
+    def refresh_on_demand(self):
+        for i in range(256):
+            name = f"logs_{i:02x}.sqlite"
+            with self._lock:
+                lock = self._shard_locks.setdefault(name, threading.Lock())
+            with lock:
+                try:
+                    os.remove(os.path.join(self.cache_dir, "SH6", name + ".checked"))
+                except FileNotFoundError:
+                    pass
+        self.invalidate()
+
+    def invalidate(self, clear=False):
+        with self._lock:
+            self._generation += 1
+            self._asked.clear()
+            for ready in self._lists.values():
+                ready.set()
+            self._lists.clear()
+            self._retry.clear()
+            self._index_retry.clear()
+            self._dirty.update(self._stamps)
+            if clear:
+                for key in self._stamps:
+                    self._results.pop(key, None)
+                self._stamps.clear()
+                self._by_index.clear()
+            else:
+                self._stamps = dict.fromkeys(self._stamps, 0)
+            self._revision += 1
+        self.flush()
+
+    def index(self, name, call=None, force=False, canceled=None):
         shard = os.path.join(self.cache_dir, "SH6", name)
         with self._lock:
             shard_lock = self._shard_locks.setdefault(name, threading.Lock())
-        with shard_lock:  # two calls in one shard: download it once
-            if not os.path.exists(shard):
-                data = self._fetch(self.base_url + "SH6/" + name)
-                os.makedirs(os.path.dirname(shard), exist_ok=True)
-                with open(shard + ".part", "wb") as fh:
-                    fh.write(data)
-                os.replace(shard + ".part", shard)
+        with shard_lock:
+            now = time.time()
+            changed = stale = False
+            if force or not os.path.exists(shard) or weekly.due(
+                    weekly.read_stamp(shard + ".checked"), now):
+                try:
+                    if not force and self._index_retry.get(name, 0) > now:
+                        raise BlockingIOError("Index refresh deferred after failure")
+                    changed = historydb.download_shard(self.base_url + "SH6/" + name, shard,
+                                                       self._download_fetch, canceled)
+                    weekly.write_stamp(shard + ".checked", now)
+                    self._index_retry.pop(name, None)
+                except Exception:
+                    if self._index_retry.get(name, 0) <= now:
+                        self._index_retry[name] = now + 3600
+                    if call is None or not os.path.exists(shard):
+                        raise
+                    stale = True
+            if changed:
+                with self._lock:
+                    self._index_version[name] = self._index_version.get(name, 0) + 1
+                    keys = self._by_index.get(name, ())
+                    for key in keys:
+                        self._stamps[key] = 0
+                        self._retry.pop(key, None)
+                    self._dirty.update(keys)
+                    if keys:
+                        self._revision += 1
+                if keys:
+                    self._save()
+            if call is None:
+                return changed
+            self._reading.stale = stale
+            self._reading.version = self._index_version.get(name, 0)
+            return self._index_rows(shard, call)
+
+    @staticmethod
+    def _index_rows(shard, call):
         con = sqlite3.connect(f"file:{shard}?mode=ro", uri=True)
         try:
             rows = con.execute(
@@ -591,6 +717,10 @@ class RunHistory:
             ).fetchall()
         finally:
             con.close()
+        return rows
+
+    def _lookup(self, call: str, contest: str | None, mode: str) -> dict | None:
+        rows = self.index(shard_name(call), call)
         paths, rec = pick_logs(rows, contest, mode)
         if not paths:
             return None

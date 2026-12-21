@@ -63,8 +63,8 @@ examples: [docs/NETWORK.md](docs/NETWORK.md).
 | Telnet #1 - #5 (default #1 azure.s53m.com) | TCP **8000** (telnet, or the port you set) | login = your call (or the one you set) → the server's skimmer and people's spots (SSB too) | each one while ticked in the Spots menu; team: the master only |
 | azure.s53m.com | HTTPS **443** | `GET /cors/rbn/live` → RBN spots as JSON pages | while HTTP is ticked |
 | mqtt.pskreporter.info | TCP **1883** (MQTT) | subscribe to one call → its FT8/FT4 reports (is that spot FT8 or SSB?) | only for SSB spots in the 40 m / 160 m FT8 windows and CW spots in an FT8 / FT4 window, max 2 min |
-| api.github.com, github.com | HTTPS **443** | update check → new POUNCer.exe (SHA-256 checked); warm-up lists (CW, SSB) | start + every 6 h; lists every 30 days |
-| raw.githubusercontent.com | HTTPS **443** | S53ZO's public contest-log archive → run history of a call (the call is in the URL) | for spotted calls not in the lists, cached |
+| api.github.com, github.com | HTTPS **443** | update check → new POUNCer.exe (SHA-256 checked); warm-up lists (CW, SSB) | start + every 6 h; lists every Friday or at the next start |
+| raw.githubusercontent.com | HTTPS **443** | S53ZO's public contest-log archive → run history of a call (the call is in the URL) | weekly SH6 sample and on-demand lookups, full index check if the sample changes |
 | azure.s53m.com | HTTPS **443** | `GET /cors/MASTER.DTA` (Super Check Partial) and `/cors/cty.dat` (country file), only if newer (304 otherwise) | every Friday (or the first start after one) |
 | pool.ntp.org, time.windows.com | UDP **123** (NTP) | one 48-byte time request → the PC clock check | at start + every 30 min |
 | api.github.com | HTTPS **443** (`HEAD`) | clock check fallback (its `Date` header) | only if no NTP server answers |
@@ -170,7 +170,7 @@ team) and UDP 12079 (team); everything else is outgoing.
   the first time it is spotted, not only after you work it once. A spot's
   debug view (phone: hold a tile → Debug) shows "from the call's past logs"
   as the source when this is what decided it.
-  **Warm-up:** at start POUNCer downloads (once, refreshed after 30 days)
+  **Warm-up:** POUNCer checks at startup and hourly for the Friday refresh of the
   ready lists: **CW** - about 46 000 stations from CQWW CW, ARRL DX CW and
   CQ WPX CW - and, **separately, SSB** - the same contests' phone versions
   (CQWW SSB, ARRL DX SSB, CQ WPX SSB, about 61 000 stations), since who runs and for how long is
@@ -234,6 +234,38 @@ team) and UDP 12079 (team); everything else is outgoing.
 
 Only the Python standard library is used (tkinter for the GUI). No pip install
 is required.
+
+## Data and maintenance
+
+Open **Tools → Data & Maintenance** to see local sizes, file dates, database
+build dates and check times. Friday checks become due at 00:00 UTC. Leave
+POUNCer running or start it just before the contest. Existing data remains
+available while checks run in the background.
+
+- **Refresh now** checks enabled country, SCP and warm lists and makes
+  historical entries due for rechecking. POUNCer compares up to five random
+  cached SH6 indexes with the archive. A changed sample automatically triggers
+  a background check of all 256 indexes. Unchanged samples can miss additions,
+  so other indexes are still checked on first use each week.
+- **Download all SH6** checks every index even if the sample was unchanged.
+  POUNCer tries `logs_XX.sqlite.gz` first and falls back to plain SQLite
+  if needed. A full transfer is about 48 MB compressed or 400 MB uncompressed.
+  The local cache stays readable by SQLite. Only changes to the records
+  POUNCer uses trigger an automatic full check. Interrupted full scans resume
+  on the next hourly check or startup. **Stop download** cancels the scan
+  after the current request and clears its retry list. Individual contest
+  logs still require internet.
+- **Clear run history** clears calculated results while keeping the indexes
+  and warm lists. POUNCer imports existing positive results from
+  `runhist5.json` once and keeps the original as a backup. Only supplementary
+  results go into `runhist.sqlite`. Missing results expire after 24 hours
+  or at the Friday boundary, whichever comes first.
+- **Clean logs** clears selected diagnostic logs and their rotated copies
+  after confirmation. With no selection it covers all five categories.
+  Daily cleanup removes entries older than 30 days alongside size rotation.
+  Tap history, team settings, contest state and Callbooker files are separate.
+  For CW detection troubleshooting enable `cw_speed_diagnostics = true`
+  under `[n1mm]` and restart. Speed detection works without the report.
 
 ## Everything at a glance
 
@@ -624,7 +656,8 @@ Entry Window (A and B) once a second and shows it in the N1MM line
 (`CW 28 WPM`), the compact bar and on the phone between WPM − and WPM +.
 When the speed changes - from the WPM buttons, PgUp / PgDn in N1MM or
 anything else - a short **CW 30 WPM ▲** popup shows the new speed (it
-never takes the keyboard from N1MM). If the speed doesn't show, send
+never takes the keyboard from N1MM). If the speed doesn't show, enable
+`cw_speed_diagnostics = true` under `[n1mm]`, restart and inspect
 `cache\cwspeed.txt` - it lists what POUNCer found in the Entry Window.
 
 The window remembers its size and position (maximised too), the column
