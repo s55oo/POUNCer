@@ -567,7 +567,8 @@ class PouncerApp:
         self.cwspeed = (SpeedReader(
             self._entry_windows, win32mod.number_boxes, win32mod.window_text,
             win32mod.is_window,
-            report_path=os.path.join(config.run_history_dir or "cache", "cwspeed.txt"),
+            report_path=(os.path.join(config.run_history_dir or "cache", "cwspeed.txt")
+                         if config.cw_speed_diagnostics else ""),
             describe=win32mod.child_summary)
             if config.cw_speed and win32mod._WIN else None)
         # RBN over HTTP while the telnet feed is down / silent
@@ -589,8 +590,8 @@ class PouncerApp:
         # who hears me / what I hear, per band and CQ zone (the /zones page)
         self.zonemap = ZoneMap(self._entity, lambda: self.home_cont, self.own_call)
         self._checks: list[dict] = []
-        if self.runhist is not None and config.warmup:
-            self.runhist.warm_up()  # CQWW / ARRL DX / WPX: CW list + separate SSB list
+        from .maintenance import Maintenance
+        self.maintenance = Maintenance(self)
         # Callsign -> country / continent / zone for EU / DX marking and mults.
         # v0.7.187: POUNCer's own download (S53M's cty.dat, every Friday) is
         # used, not N1MM's file - N1MM's wl_cty.dat only before the first
@@ -1185,6 +1186,7 @@ class PouncerApp:
         tools.add_separator()
         tools.add_command(label="Traffic console (raw data in / out)", accelerator="Ctrl+Shift+D",
                           command=lambda: self._console.open())
+        tools.add_command(label="Data & Maintenance…", command=lambda: self.maintenance.show())
         bar.add_cascade(label="Tools", menu=tools)
         # -- Team: POUNCers on several PCs ----------------------------------------------------
         team = tk.Menu(bar, tearoff=False, postcommand=self._refresh_menu_states)
@@ -6964,6 +6966,7 @@ class PouncerApp:
                                       update_n1mm=self.cfg.cty_update_n1mm,
                                       on_new=lambda p: self._web_queue.put(("cty", p)))
             self._cty_up.start()        # S53M's cty.dat every Friday (If-Modified-Since)
+        self.maintenance.start()
         self.perf.start()             # cache/perf.csv: CPU / memory / disk, a row a minute
         self.root.after(REFRESH_MS, self._tick)
 
@@ -7049,6 +7052,8 @@ class PouncerApp:
         self._web_addr_checked = time.time()
 
     def _shutdown(self) -> None:
+        if getattr(self, "maintenance", None):
+            self.maintenance.stop.set()
         if getattr(self, "perf", None) is not None:
             self.perf.stop()
         if getattr(self, "net", None) is not None:

@@ -109,6 +109,8 @@ class ScpList:
         self._fetch = fetch
         self.last_check = ""             # "up to date" / "new list" + time
         self.path = os.path.join(cache_dir, "MASTER.DTA" if is_dta(url or "") else "MASTER.SCP")
+        self._last_ok = False
+        self._update_lock = threading.Lock()
         self.check_path = os.path.join(cache_dir, "scp-check.txt")
         self.clock = time.time
         dirs = [os.path.dirname(n1mm_ini)] if n1mm_ini else []
@@ -219,11 +221,23 @@ class ScpList:
             raise
 
     def update(self) -> bool:
+        with self._update_lock:
+            return self._update()
+
+    def refresh(self) -> bool:
+        """Report success for this attempt, including an unchanged response."""
+        with self._update_lock:
+            self._update()
+            return self._last_ok
+
+    def _update(self) -> bool:
         """Ask the server for a newer MASTER.SCP; True if a new good list was
         installed (False also when ours is current - 304)."""
+        self._last_ok = False
         try:
             status, data, modified, etag = self._conditional_get()
             if status == 304:
+                self._last_ok = True
                 weekly.write_stamp(self.check_path, self.clock())
                 self.last_check = time.strftime("up to date (checked %H:%M)")
                 log.info("SCP: %s is current", self.url)
@@ -257,7 +271,7 @@ class ScpList:
                 self.status = f"SCP: download failed ({exc})"
             return False
         weekly.write_stamp(self.check_path, self.clock())
-        self._load(self.path)
+        self._last_ok = self._load(self.path)
         log.info("SCP: new list from %s, %d calls", self.url, len(calls))
         if self.update_n1mm:
             # N1MM reads a text MASTER.SCP: one call per line, never the binary DTA

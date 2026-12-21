@@ -180,7 +180,7 @@ class HistoryContextTests(unittest.TestCase):
             averaged = rh._lookup('AVERAGE', 'CQWW', 'CW')
             self.assertEqual(averaged['hours'], 0.25)
             self.assertFalse(classify(averaged, 'CQWWCW', 60)['rare'])
-            rh._results['AVERAGE|CQWW|CW'] = averaged
+            rh._learn('AVERAGE|CQWW|CW', averaged)
             rh._save()
             restored = RunHistory(rh.cache_dir)
             peer = RunHistory(os.path.join(folder, 'peer'))
@@ -221,7 +221,7 @@ class HistoryContextTests(unittest.TestCase):
             self.assertEqual(matching['history_contests'], ['CQWW'])
             self.assertEqual(fallback['history_contests'], ['CQWPX'])
             self.assertIsNone(classify(fallback, 'CQWWCW')['rare_hours_limit'])
-            rh._results['MATCH|CQWW|CW'] = matching
+            rh._learn('MATCH|CQWW|CW', matching)
             rh._save()
             restored = RunHistory(folder)
             self.assertEqual(restored.get('MATCH', 'CQWWCW', 'CW')['history_contests'], ['CQWW'])

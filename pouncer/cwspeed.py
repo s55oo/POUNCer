@@ -16,6 +16,8 @@ written to ``cache/cwspeed.txt`` (to check / report).
 
 from __future__ import annotations
 
+from . import logclean
+
 import logging
 import os
 import queue
@@ -173,6 +175,7 @@ class SpeedReader(threading.Thread):
         self._report(nr, entry, cands, got, how)
         log.info("CW speed box of radio %s: %s (%s)", nr, got.get("hwnd"), how)
 
+    @logclean.serialized("cwspeed.txt")
     def _report(self, nr, entry, cands, got, how) -> None:
         """What was found, to ``cache/cwspeed.txt`` (only when it changes)."""
         if not self.report_path:
