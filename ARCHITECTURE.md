@@ -299,8 +299,8 @@ a contest/log switch) is throttled to `[worked] refresh_seconds`.
 - (v0.7.239 - 241) Quality trust: `spot_processing.parse_spot` reads `Q:n`
   (`quality`, `quality_split` for `*`) only for role `cluster`, GoCluster's
   confidence letter for role `gocluster` (also short lines with a grid before
-  it). `SpotProcessor._trusted` (Q >= `trust_quality` or `V`) ends
-  `_cw_conflict`. Moves (v0.7.248): in `_select_output` a spot more than
+  it). `SpotProcessor._trusted` (Q >= `trust_quality` or `V`) satisfies
+  receiver confirmation in `_cw_hold`. Moves (v0.7.248): in `_select_output` a spot more than
   `move_tolerance_hz` from the episode's `Repeat.frequency` (and not older
   than it) drops the episode and is selected like a first discovery
   (reason `frequency-move`, a new `Repeat`); `_movement` /
@@ -308,10 +308,13 @@ a contest/log switch) is throttled to `[worked] refresh_seconds`.
   `_collector_policy()` puts `[cluster] trust_q` into the policy, a save
   updates the live engine; Spots menu `_trust_q_var` / `_set_trust_q`.
   App-level `spot_trusted(app, spot)` / `feed_role` (the Telnet's
-  `collector_role` by `feed_id`) / `trust_word`: `_check_overlap` does not
-  hold a trusted CW spot in an FT window for PSK Reporter (FT8 group line
-  `not held: ...`). Tests: `tests/test_trust_quality.py`,
-  `tests/test_telnet_silent.py` (`FtWindowTrustTests`).
+  `collector_role` by `feed_id`) / `trust_word` also apply to FT windows.
+  `_check_overlap` and `_relabel_overlap` check for a positive digital match
+  first, then consult `cw_overlap_evidence`. Three recent independent CW
+  receivers or a trusted report can release a pending spot even if later
+  inputs were suppressed as repeats. The deadline follows the first report.
+  See `tests/test_trust_quality.py`, `tests/test_telnet_silent.py` and
+  `tests/test_pskr.py`.
 - (v0.7.244) SPOTS light: `lights.rbn_light` - "paused" (RBN paused on SSB)
   counts only with RBN ticked as a source (`_light_states`), and a working
   Telnet keeps it green (`SPOTS via Telnet #n`); yellow `SPOTS on hold (SSB)`
@@ -900,8 +903,18 @@ post-correction admission before committing presentation state, original arrival
 timestamps, and replay without learning. `Spot.arrived` is physical local
 reception; `received` retains upstream observation age where available.
 
-Default episodes last 180 seconds, with at most two >500 Hz moves corroborated
-by two receiver bases within 100 Hz. Upstream Q tags do not create votes.
+Default episodes last 180 seconds. Each move over 500 Hz goes through the
+same checks as a discovery. Upstream Q tags do not create votes.
+`_cw_run` uses a sliding frequency window to find the strongest competing
+call. A new call on that channel needs two to five independent receivers.
+After a minute without a fresh report of the competing call, two suffice.
+The optional `[cluster] contest_cw` filter checks independent reports,
+frequency stability and revisits per band. `cw_reports` retains receiver
+evidence for the conflict window. `cw_history` retains compact frequency
+observations for 15 minutes while the contest filter is enabled. Both
+stores are source-indexed and separately capped by `cw_max_entries`.
+See `tests/test_contest_cw.py` for the December 2026 cases.
+
 Frequency alignment and local callsign correction retain the upstream engine's
 reference eligibility, freshness, bounded state and timeout rules. Pending local
 holds are drained every UI tick, including when no new spots arrive. During a

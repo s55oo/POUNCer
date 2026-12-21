@@ -507,6 +507,28 @@ def trust_word(app, spot) -> str:
     return f"Q:{q}" if feed_role(app, spot) == "cluster" and q else "GoCluster V"
 
 
+def cw_overlap_evidence(app, spot) -> str:
+    """Why this CW spot can leave a pending FT4/FT8 check early."""
+    if spot.mode != "CW":
+        return ""
+    if spot_trusted(app, spot):
+        return trust_word(app, spot)
+    collector = getattr(app, "_collector", None)
+    if collector and getattr(app.cfg, "cluster_merge", True):
+        band = band_from_khz(spot.freq_khz)
+        if band and collector.engine.confirmed_cw(spot.dxcall, band, spot.freq_khz * 1000):
+            return "recent CW confirmation"
+    return ""
+
+
+def supersede_overlap(app, key) -> None:
+    """The replacement will be served normally. Retire the older copy silently."""
+    if key in getattr(app, "_overlap_keys", ()):
+        app._overlap_keys.discard(key)
+        getattr(app, "_overlap_since", {}).pop(key, None)
+        getattr(app, "_serve_held", {}).pop(key, None)
+
+
 class PouncerApp:
     def __init__(self, config: Config) -> None:
         self.cfg = config
@@ -1112,6 +1134,9 @@ class PouncerApp:
         self._merge_var = tk.BooleanVar(value=bool(getattr(self.cfg, "cluster_merge", True)))
         spots.add_checkbutton(label="Receiver-aware spot collection (list, team, port 10000)",
                               variable=self._merge_var, command=lambda: self._toggle_merge())
+        self._contest_cw_var = tk.BooleanVar(value=bool(getattr(self.cfg, "cluster_contest_cw", False)))
+        spots.add_checkbutton(label="Contest CW filter (requires receiver-aware collection)",
+                              variable=self._contest_cw_var, command=lambda: self._toggle_contest_cw())
         # Spots > Trust DXSpider quality: Q:2+ / Q:3+ / off ([cluster] trust_q, v0.7.240)
         trust = tk.Menu(spots, tearoff=False)
         self._trust_q_var = tk.IntVar(value=int(getattr(self.cfg, "cluster_trust_q", 3)))
@@ -1425,7 +1450,7 @@ class PouncerApp:
         now = time.time()
         # (a CW spot asked about isn't held: a CW mult pops up at once)
         candidates = [s for s in candidates
-                      if not (s.key in keys and s.key in since
+                      if not (s.mode == "SSB" and s.key in keys and s.key in since
                               and now - since[s.key] < self.ALERT_HOLD_S)]
         fresh = self._alerts.fresh([(self._row_key(s), s) for s in candidates])
         if not fresh:
@@ -1450,6 +1475,8 @@ class PouncerApp:
         (the Spots setting wins over an advanced trust_quality)."""
         policy = dict(getattr(self.cfg, "spot_processing", None) or {})
         policy["trust_quality"] = int(getattr(self.cfg, "cluster_trust_q", 3))
+        if getattr(self.cfg, "cluster_contest_cw", False):
+            policy["contest_cw"] = True
         return policy
 
     def _console_merge_s(self) -> float:
@@ -3050,6 +3077,9 @@ class PouncerApp:
         mv = getattr(self, "_merge_var", None)
         if mv is not None:
             mv.set(bool(getattr(c, "cluster_merge", True)))
+        cv = getattr(self, "_contest_cw_var", None)
+        if cv is not None:
+            cv.set(bool(getattr(c, "cluster_contest_cw", False)))
         tv = getattr(self, "_trust_q_var", None)
         if tv is not None:
             tv.set(int(getattr(c, "cluster_trust_q", 3)))
@@ -3075,7 +3105,18 @@ class PouncerApp:
         self._save_setting("cluster.merge", new)
         self._collector = None  # discard episodes and pending holds on policy change
         self.status_label.configure(text="Spot collection: " + (
-            "receiver-aware corrections and corroborated moves" if new else "processing off"))
+            "receiver-aware collection on" if new else "processing off"))
+
+    def _toggle_contest_cw(self) -> None:
+        result = self._save_setting("cluster.contest_cw", self._contest_cw_var.get())
+        self._contest_cw_var.set(self.cfg.cluster_contest_cw)
+        if not result.get("ok"):
+            message = result.get("error", "Could not save the contest CW filter")
+        elif self.cfg.cluster_contest_cw and not self.cfg.cluster_merge:
+            message = "Turn on receiver-aware spot collection to use the contest CW filter"
+        else:
+            message = "Contest CW filter " + ("on" if self.cfg.cluster_contest_cw else "off")
+        self.status_label.configure(text=message)
 
     def _menu_source(self, key: str) -> None:
         self._set_source(key)
@@ -4274,8 +4315,10 @@ class PouncerApp:
             if gate_reason(self, spot):
                 continue                  # not to port 10000 = not in the list either
             self._note_own(spot)
-            if not person_direct(self, spot):
-                self._check_overlap(spot)     # a person's spot: no PSK Reporter hold
+            if person_direct(self, spot):
+                supersede_overlap(self, spot.key)
+            else:
+                self._check_overlap(spot)
             self.spots[spot.key] = spot
             self._track_on_freq(spot)
             got += 1
@@ -4561,27 +4604,26 @@ class PouncerApp:
           him), and its alert is not held back."""
         if self.pskr is None:
             return
-        if spot.mode == "SSB":
-            if not digital_overlap(spot.freq_khz):
-                return
-        elif spot.mode != "CW" or not digital_mode(spot.freq_khz):
+        if not ((spot.mode == "SSB" and digital_overlap(spot.freq_khz)) or
+                (spot.mode == "CW" and digital_mode(spot.freq_khz))):
+            supersede_overlap(self, spot.key)
             return
-        elif spot_trusted(self, spot):
-            # Q:n / GoCluster V: that many skimmers decoded CW there - no FT
-            # false decode, so it is not held for PSK Reporter (v0.7.241)
-            traffic.digi_out("PSKR", spot, "not held: " + trust_word(self, spot)
-                             + " - skimmers decoded CW there")
-            return
-        # PSK Reporter may already know (a re-spot): use that at once
+        # A positive digital identification takes priority over skimmer votes.
         m = self.pskr.digital(spot.dxcall, spot.freq_khz)
         if m:
+            supersede_overlap(self, spot.key)
             set_spot_mode(spot, m)
+            return
+        evidence = cw_overlap_evidence(self, spot)
+        if evidence:
+            supersede_overlap(self, spot.key)
+            traffic.digi_out("PSKR", spot, "not held: " + evidence)
             return
         self.pskr.ask(spot.dxcall, spot.freq_khz)
         self._overlap_keys.add(spot.key)
         since = getattr(self, "_overlap_since", None)
-        if since is not None and spot.mode == "SSB":
-            since.setdefault(spot.key, time.time())
+        if since is not None:
+            since.setdefault(spot.key, spot.received)
 
     def _relabel_overlap(self) -> None:
         """PSK Reporter has him on FT8 / FT4 there: the spot is FT8 / FT4 (and
@@ -4605,9 +4647,13 @@ class PouncerApp:
                 self._dirty = True
                 log.info("PSK Reporter: %s %.1f is on %s, not %s", s.dxcall, s.freq_khz, m, was)
                 self._serve_verdict(key, m)
-            elif time.time() - s.received > self.pskr.watch_s + 30:
-                self._overlap_keys.discard(key)      # no FT8 report: SSB / CW it is
+            elif (cw_overlap_evidence(self, s) or
+                  time.time() - getattr(self, "_overlap_since", {}).get(key, s.received) > self.pskr.watch_s + 30):
+                # The collector can suppress every later report as a repeat.
+                # Recheck the underlying CW evidence and release just the original.
+                self._overlap_keys.discard(key)
                 getattr(self, "_overlap_since", {}).pop(key, None)
+                self._dirty = True
                 self._serve_verdict(key)
 
     OWN_HEARD_S = 600   # ★ = our own skimmer heard him within this time

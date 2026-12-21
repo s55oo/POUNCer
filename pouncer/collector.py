@@ -135,6 +135,12 @@ class Collector:
             self.selected.clear()
             self.deferred.clear()
             self.cw_waiting.clear()
+        # A settings save may run on the web thread. Change evidence stores
+        # here on the UI thread, preserving repeat episodes and local holds.
+        contest = getattr(app.cfg, "cluster_contest_cw", self.engine.config["contest_cw"])
+        if contest != self.engine.config["contest_cw"]:
+            self.engine.config["contest_cw"] = contest
+            self.engine.cw_history.clear()
         self.engine.admission = lambda obs, call, frequency: self._admission(app, obs, call, frequency)
         self.enabled = enabled
         self.cw_waiting.prune(self.engine.clock())
@@ -266,7 +272,7 @@ class Collector:
         selected = [self._convert(spot, output) for output in outputs]
         obs = self.engine.last_observation
         if obs is not None and not replay:
-            if evaluation.get('reason') == 'cw-conflict-unconfirmed':
+            if evaluation.get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation'):
                 self._wait_for_cw(obs, spot)
             elif not receiver_wanted:
                 released.extend(self._confirm_waiting_cw(app, obs))
@@ -274,7 +280,8 @@ class Collector:
             self._note_observation(app, spot, evaluation)
         reason = evaluation.get('reason', '')
         if evaluation.get('occupant'):
-            reason += " (occupied by " + evaluation['occupant'] + ")"
+            reason += (f" ({evaluation['occupant']} on frequency, "
+                       f"{evaluation['support']}/{evaluation['required']} receivers for {evaluation['call']})")
         if evaluation and not outputs:
             u = getattr(app, "_unpub", None)
             if u is not None:
@@ -321,7 +328,7 @@ class Collector:
                 continue
             if not event['delta'].get('stale_spots'):
                 self._note_observation(app, template, event['evaluation'])
-            if event['evaluation'].get('reason') == 'cw-conflict-unconfirmed':
+            if event['evaluation'].get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation'):
                 self._wait_for_cw(event['observation'], template)
             for output in event['outputs']:
                 selected.append(self._convert(template, output))
@@ -361,6 +368,7 @@ class Collector:
                 f"selected {counts.get('delivered_spots', 0)} | "
                 f"repeats suppressed {counts.get('suppressed_repeats', 0)} | "
                 f"CW conflicts held {counts.get('cw_conflicts_held', 0)} | "
+                f"contest CW held {counts.get('cw_contest_held', 0)} | "
                 f"moves confirmed {counts.get('confirmed_moves', 0)} | "
                 f"calls corrected {counts.get('callsign_corrections', 0)}")
         rows = self.engine.alignment_snapshot()

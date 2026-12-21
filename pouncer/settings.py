@@ -54,19 +54,23 @@ SETTINGS: list[dict] = [
              "not sent - Relay is off'). Also the Relay button."},
     {"key": "cluster.merge", "attr": "cluster_merge", "kind": "bool", "live": True,
      "group": "Cluster server", "label": "Receiver-aware spot collection",
-     "help": "For the list, team and port 10000: suppress repeats for 180 seconds; "
-             "a spot more than 500 Hz from the last sent frequency is a move, sent at "
-             "once with its own 180 s window. Align receiver frequencies when qualified evidence "
-             "is available; guard local CW callsign corrections. First discoveries pass "
-             "promptly. Mirrors never count as extra receivers."},
+     "help": "Suppress repeats for 180 seconds on the list, team and port 10000. "
+             "Moves over 500 Hz start a new window. Near a CW run, require 2 to 5 "
+             "independent receivers depending on how recently and widely the runner "
+             "was heard. Mirrors count once."},
+    {"key": "cluster.contest_cw", "attr": "cluster_contest_cw", "kind": "bool", "live": True,
+     "group": "Cluster server", "label": "Contest CW filter",
+     "help": "Requires receiver-aware collection. On clear frequencies, wait for a second "
+             "skimmer, trusted confirmation or evidence of a steady run. Hold calls hopping "
+             "across four or more frequencies in 15 minutes without returning. A single "
+             "report of weak DX may never appear. Off by default."},
     {"key": "cluster.trust_q", "attr": "cluster_trust_q", "kind": "int", "min": 0, "max": 99,
      "live": True, "group": "Cluster server", "label": "Trust DXSpider quality from Q:",
      "help": "A cluster spot with Q:n (DXSpider: n different skimmers heard it) from this "
              "number on counts as confirmed: never held as cw-conflict-unconfirmed. A "
              "GoCluster spot rated V (Telnet role gocluster) counts the same. The same spot "
              "from several Telnets counts once (the highest Q, never a sum). Default 3; "
-             "0 = off (only POUNCer's own receiver count). A frequency move over 500 Hz is "
-             "sent at once anyway (v0.7.248)."},
+             "0 = off (only POUNCer's own receiver count)."},
     {"key": "cluster.people_all", "attr": "cluster_people_all", "kind": "bool", "live": True,
      "group": "Cluster server", "label": "Send every person's spot (no -#), all modes but FT8 / FT4",
      "help": "A spot by a person (spotter without '-#') from a cluster Telnet goes to port "
@@ -540,7 +544,7 @@ PAGES: list[tuple[str, list[tuple[str, list[str]]]]] = [
                      "rbn.skimmer_quiet_minutes", "rbn.telnet_silent_minutes",
                      "rbn.http_backup", "rbn.hamqth_backup"]),
         ("SSB", ["ssb.follow_radio_mode", "ssb.pskreporter"]),
-        ("Spot collector", ["cluster.trust_q", "cluster.people_all"]),
+        ("Spot collector", ["cluster.contest_cw", "cluster.trust_q", "cluster.people_all"]),
         ("Spotters - who heard it", ["filter.mode", "rbn.spotter", "filter.dxcc",
                                      "filter.zones", "filter.conts"]),
         ("Spotted - who was heard", ["spotted.mode", "spotted.calls", "spotted.dxcc",
