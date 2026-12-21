@@ -1,5 +1,18 @@
 # POUNCer — Changelog
 
+## v0.7.253 — 2026-12-21 — Faster SH6 downloads and automatic database maintenance
+
+- **SH6 downloads** use gzip with automatic SQLite fallback. A full transfer
+  drops from about 402 MB to 48 MB. Interrupted scans resume automatically.
+- **Friday updates** run in the background, including overdue checks at
+  startup. POUNCer samples up to five cached SH6 indexes and checks all
+  256 if any change. CW and SSB warm-up lists are rebuilt weekly.
+- **Tools → Data & Maintenance** shows database status and lets you refresh
+  data, download all SH6 indexes, clear run history and clean diagnostic logs.
+- **Run history** migrates automatically to SQLite. Missing results expire
+  within 24 hours. Diagnostic logs have 30-day retention, and detailed CW
+  speed logging is now optional.
+
 ## v0.7.252 — 2026-12-03 — phone PIN
 
 - **Phone PIN** (*Tools > Phone page > Phone PIN…*): optional. With a PIN
