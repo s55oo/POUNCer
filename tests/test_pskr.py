@@ -194,6 +194,62 @@ class AppTests(unittest.TestCase):
         f2._relabel_overlap()
         self.assertEqual((s2.mode, f2._overlap_keys), ("CW", set()))
 
+    def test_suppressed_cw_repeats_release_original_once(self):
+        from pouncer.collector import Collector
+        f, _ = self._fake()
+        f.cfg = types.SimpleNamespace(cluster_merge=True)
+        now = 1797746880
+        f._collector = Collector(clock=lambda: now)
+        f._overlap_since = {}
+        sent = []
+        f._dxc = types.SimpleNamespace(publish=lambda spot: sent.append(spot) or True)
+        s = self.cw(7049.2)
+        f.spots[s.key] = s
+        def report(rx, mode="CW", freq=7049.2):
+            wire = f"DX de {rx}-#: {freq} K1ABC {mode} 14 dB CQ 0608Z".encode()
+            return f._collector.engine.process("rbn", "rbn", wire)
+        self.assertTrue(report("S53WW"))
+        f._check_overlap(s)
+        f._serve_held = {s.key: s}
+        self.assertFalse(report("ON6URE-1"))
+        self.assertFalse(report("ON6URE-2"))
+        report("DL1A", "FT4")
+        report("DJ1B", freq=7049.4)
+        f._relabel_overlap()
+        self.assertEqual(sent, [])
+        self.assertFalse(report("G4ZFE"))
+        f._relabel_overlap()
+        f._relabel_overlap()
+        self.assertEqual(sent, [s])
+        self.assertFalse(f._serve_held or f._overlap_keys or f._overlap_since)
+
+    def test_trusted_replacement_retires_hold_and_respects_digital_match(self):
+        for known in ("", "FT4"):
+            f, checker = self._fake()
+            f._telnet_clients = {1: types.SimpleNamespace(name="telnet", collector_role="cluster")}
+            f._overlap_since = {}
+            first = self.cw(7048.5)
+            f._check_overlap(first)
+            f._serve_held = {first.key: first}
+            new = self.cw(7048.5)
+            new.feed_id, new.quality = "telnet", 9
+            checker.known[new.dxcall] = known
+            f._check_overlap(new)
+            self.assertEqual(new.mode, known or "CW")
+            self.assertFalse(f._serve_held or f._overlap_keys or f._overlap_since)
+
+    def test_cw_repeat_does_not_restart_the_watch(self):
+        f, _ = self._fake()
+        f._overlap_since = {}
+        first = self.cw(7048.5)
+        first.received -= 155
+        f._check_overlap(first)
+        newer = self.cw(7048.5)
+        f._check_overlap(newer)
+        f.spots[newer.key] = newer
+        f._relabel_overlap()
+        self.assertFalse(f._overlap_keys or f._overlap_since)
+
     def test_cw_alert_not_held(self) -> None:
         from tests.test_so2r import _import_app
         P = _import_app().PouncerApp

@@ -915,23 +915,32 @@ the cluster server (port 10000):
   skimmer within a minute) - e.g. RBN and HTTP both on.
 - **Receiver-aware spot collection** (Spots menu, `[cluster] merge`, on by
   default) replaces the earlier 30-second/Q:n output merge. POUNCer's list,
-  team and port 10000 use the same selected callsigns and frequencies. The
-  first unrelated discovery passes promptly. Repeats share a 180-second
-  episode; ordinary repeats do not extend it. Up to two moves greater than
-  500 Hz can pass when two distinct receivers agree within 100 Hz in the
-  10-second evidence window. Mirrors are not extra votes (upstream `Q:n`: see trust_q below).
+  team and port 10000 use the same selected callsigns and frequencies. Repeats
+  share a 180-second window. A move over 500 Hz starts a new window once
+  admitted. Mirrors and numeric SSIDs of the same receiver count once.
   Reports excluded by the Spotters filter may supply evidence without
   consuming a selected station's episode. Raw traffic remains visible.
-- When two distinct skimmer receiver bases have reported the same CW call in
-  the last 180 seconds, a different skimmer call within 100 Hz needs a second
-  receiver of its own. The two reports of the incumbent must also agree within
-  100 Hz. A second receiver confirming the newcomer allows it through under
-  its own callsign. An unconfirmed report expires silently. This also applies
-  to merged feeds that carry CW spots with a structured dB report. Human spots
-  with ordinary comments, other modes and clear frequencies keep their usual
-  admission rules. Adjust the radius and lifetime with `cw_conflict_hz` and
-  `cw_conflict_seconds`. A genuine station heard by only one skimmer close to
-  an established run can be withheld during this window.
+- **CW on an occupied frequency.** POUNCer looks back 180 seconds for
+  skimmers that agree on a call within 100 Hz of each other and the new spot.
+  When 2–4 receivers heard the runner, the newcomer needs two independent
+  receivers. That rises to three for 5–15, four for 16–30, and five for 31
+  or more. After 60 seconds of silence from the runner, two receivers suffice
+  again. This lets a new station start calling CQ under its own call.
+  A weak station close to an active runner may be missed. The traffic console
+  shows the competing call and the number of receivers needed. The settings
+  are `cw_conflict_seconds`, `cw_conflict_hz` and `cw_max_entries` (32,768
+  entries per CW evidence store).
+- **CW on clear frequencies and moves.** Receiver-aware collection applies
+  the contest filter by default. Two skimmers within 300 Hz and 120 seconds, or trusted
+  DXSpider / GoCluster confirmation, qualify a discovery. One skimmer can
+  establish a run with a fresh report 90–300 seconds later within 125 Hz.
+  A call heard on four or more frequencies on one band in 15 minutes without
+  returning to any of them must settle on a frequency or return before it
+  passes. The occupied-frequency check still applies. Isolated reports can
+  disappear completely. To allow immediate first reports on clear channels,
+  set `contest_cw = false` under `[cluster]` in `config.ini` and restart.
+  These rules adapt the behavior checks described in
+  [RBN by the Numbers](https://sites.google.com/view/rbn-by-the-numbers/full-page-embed).
 - Set each Telnet's **source role** in Settings > Telnet (`role` in `[telnet1]`
   .. `[telnet5]`): `cluster` (default), `local` (direct skimmer), `rbn` (raw
   multi-receiver feed), or `gocluster` (processed reference). Only `cluster`
@@ -957,9 +966,6 @@ the cluster server (port 10000):
   Spots > Spot collector): a spot with `Q:n` (n different skimmers) from
   that n on counts as confirmed - never held as a CW conflict; a GoCluster
   `V` counts the same. Mirrors count once; 0 = off (v0.7.239).
-  **Frequency moves** - a spot more than 500 Hz from the station's last sent
-  frequency is a move: sent at once, one spot is enough, no move limit, with
-  its own 180 s repeat window (v0.7.248). Within 500 Hz it is a repeat.
   **People's spots** (`[cluster] people_all`, default on; Settings > Spots >
   Spot collector): a spot by a person (no `-#`) from a cluster Telnet goes to
   port 10000 as it is, in every mode but FT8 / FT4 (those follow the
@@ -1200,13 +1206,12 @@ DX de S53WW-#:   14025.0  DL1ABC       CW 23 dB 28 WPM CQ             1200Z
   (*Tools > Traffic console*, the **FT8** group - type a call in *filter*):
   `dropped` (a feed kept it out: not in the list either), `not served to
   port 10000`, `held`, `served now`.
-- **Trusted CW in an FT window is not held** (v0.7.241): a CW skimmer spot
-  with `Q:n` from *Trust DXSpider quality* on (`[cluster] trust_q`, from a
-  cluster-role Telnet) or rated `V` by GoCluster (role `gocluster`) is served
-  at once - that many skimmers decoded CW there, not an FT false decode
-  (e.g. N4OW 7050.5 `Q:6` in the 40 m FT4 window). FT8 group: `not held:
-  Q:6 - skimmers decoded CW there`. A lower Q, a `Q:` from a raw RBN feed,
-  SSB spots and `trust_q = 0` still wait for PSK Reporter.
+- **CW in an FT window.** An existing positive PSK Reporter match takes
+  priority. Otherwise, trusted DXSpider `Q:n` or GoCluster `V` can clear a
+  hold immediately. With receiver-aware collection on, three independent
+  CW receivers agreeing within 100 Hz in the last minute also suffice.
+  Repeats can release the original held spot once. They do not restart its
+  timer. Turning off upstream trust leaves the independent receiver check on.
 - **Trust DXSpider quality** (*Spots > Trust DXSpider quality (Q:n) /
   GoCluster V*: Q:2 and up / Q:3 and up / Off; also Settings > Spots > Spot
   collector, `[cluster] trust_q`, default 3): DXSpider's `Q:n` = n different
@@ -1214,8 +1219,8 @@ DX de S53WW-#:   14025.0  DL1ABC       CW 23 dB 28 WPM CQ             1200Z
   has been calling CQ over an hour); GoCluster's letter: `V` strongly
   corroborated, `P` corroborated, `S` / `?` one reporter, `C` corrected, `B`
   correction failed. From that Q on, or with `V`, the call counts as
-  confirmed: never held back as `cw-conflict-unconfirmed`. A Q:n without `*`
-  also confirms a frequency move (`V` never does - it rates the call only).
+  confirmed for CW conflicts. The contest filter can still hold a confirmed
+  call that keeps changing frequency.
   The same spot from several Telnets counts once (the highest Q, never a
   sum); repeats are still suppressed for 180 s (v0.7.239 / 240).
 - **No loop:** spots that came **from N1MM** (its own telnet, via

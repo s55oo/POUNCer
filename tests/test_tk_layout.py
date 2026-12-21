@@ -339,6 +339,7 @@ class TkSettingsWindowTests(unittest.TestCase):
         f._refresh_spot_menus()
         spots = menu("Spots")
         slabels = items(spots)
+        self.assertFalse(any("Contest CW filter" in label for label in slabels))
         self.assertIn("RBN - telnet.reversebeacon.net:7000 (skimmer spots)", slabels)
         # RBN, Telnet #1 - #5, then HTTP (v0.7.213; #5: v0.7.235), each with its server
         order = [next(i for i, x in enumerate(slabels) if x.startswith(p))
