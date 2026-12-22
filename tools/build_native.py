@@ -1,4 +1,5 @@
 """Build the extension for this Python interpreter."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,11 +10,14 @@ root = Path(__file__).resolve().parents[1]
 env = dict(os.environ, PYO3_PYTHON=sys.executable)
 if sys.platform == "darwin":
     env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -C link-arg=-undefined -C link-arg=dynamic_lookup"
-subprocess.run(["cargo", "build", "--release", "--locked", "-p", "pouncer-native"],
-               cwd=root, env=env, check=True)
-name = {"win32": "_pouncer.dll", "darwin": "lib_pouncer.dylib"}.get(sys.platform, "lib_pouncer.so")
-target = Path(env.get("CARGO_TARGET_DIR", "target"))
+build = subprocess.run(["cargo", "build", "--release", "--locked", "-p", "pouncer-native",
+                        "--message-format=json-render-diagnostics"],
+                       cwd=root, env=env, check=True, stdout=subprocess.PIPE)
+messages = map(json.loads, build.stdout.splitlines())
+artifact, = (Path(f) for m in messages if m["reason"] == "compiler-artifact"
+             and m["target"]["name"] == "_pouncer" for f in m["filenames"]
+             if Path(f).suffix in (".dll", ".so", ".dylib"))
 dest = root / "pouncer" / ("_pouncer.pyd" if os.name == "nt" else "_pouncer.abi3.so")
-shutil.copyfile(root / target / "release" / name, dest)
+shutil.copyfile(artifact, dest)
 subprocess.run([sys.executable, "-c", "from pouncer._pouncer import Processor"],
                cwd=root, check=True)

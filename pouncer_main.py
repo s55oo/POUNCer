@@ -10,7 +10,22 @@ from __future__ import annotations
 
 import sys
 
-from pouncer.__main__ import main
+
+def native_check():
+    import os
+    os.environ["POUNCER_ENGINE"] = "rust"
+    try:
+        from pouncer.native import NativeProcessor
+        engine = NativeProcessor()
+        wire = b"DX de S53M: 14020 TK0C CW"
+        return 0 if (engine.process("smoke", "cluster", wire) == [wire]
+                     and engine.snapshot()["parsed_spots"] == 1) else 1
+    except Exception:
+        return 1
+
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--native-check"]:
+        sys.exit(native_check())
+    from pouncer.__main__ import main
     sys.exit(main())

@@ -59,7 +59,15 @@ jobs:
           python-version: "3.14"
 
       # POUNCer is stdlib-only, so there are no runtime dependencies.
+      - name: Select Rust stable
+        run: rustup default stable
+      - name: Build native engine
+        run: python tools/build_native.py
+      - name: Rust engine tests
+        run: cargo test --locked --release -p spot-engine
       - name: Tests
+        env:
+          POUNCER_ENGINE: rust
         shell: bash
         run: |
           set +e
@@ -124,6 +132,12 @@ jobs:
           python -m PyInstaller --noconfirm POUNCer.spec
           python -m PyInstaller --noconfirm N1MMautostarter.spec
           Copy-Item config.ini dist\config.ini
+
+      - name: Check frozen native engine
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process dist\POUNCer.exe -ArgumentList "--native-check" -Wait -PassThru
+          exit $p.ExitCode
 
       - name: SHA-256
         run: |
@@ -193,7 +207,15 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Select Rust stable
+        run: rustup default stable
+      - name: Build native engine
+        run: python tools/build_native.py
+      - name: Rust engine tests
+        run: cargo test --locked --release -p spot-engine
       - name: Tests
+        env:
+          POUNCER_ENGINE: rust
         run: |
           set +e
           python -m unittest discover -s tests -v 2> test-out.txt
@@ -214,6 +236,7 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm POUNCer.spec
           cp config.ini dist/config.ini
+          dist/POUNCer --native-check
           dist/POUNCer --help
 
       - name: Verify frozen HTTPS download

@@ -10,9 +10,14 @@ rem installed with:  pip install --no-binary pyinstaller pyinstaller
 rem (that needs Visual Studio Build Tools / a C compiler).
 setlocal
 cd /d "%~dp0"
+python tools\build_native.py
+if errorlevel 1 goto :err
 python -m PyInstaller --noconfirm --clean --distpath dist --workpath build POUNCer.spec
 if errorlevel 1 goto :err
 python -m PyInstaller --noconfirm --clean --distpath dist --workpath build N1MMautostarter.spec
+if errorlevel 1 goto :err
+
+start /wait "" dist\POUNCer.exe --native-check
 if errorlevel 1 goto :err
 
 rem Ship the editable config alongside the exe.
@@ -24,5 +29,5 @@ goto :eof
 
 :err
 echo.
-echo PyInstaller build failed.
+echo Native build, packaging or smoke check failed.
 exit /b 1
