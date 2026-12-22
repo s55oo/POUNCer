@@ -37,7 +37,7 @@ class NativeProcessor:
             raise ValueError("received_at must be finite")
         self.last_observation, self.last_evaluation, outputs = self.core.receive(
             source_id, role, line, self.clock(), history, admit, replay,
-            self.config["trust_quality"], received_at, self.admission)
+            self.config["contest_cw"], self.config["trust_quality"], received_at, self.admission)
         return outputs
 
     def confirmed_cw(self, call, band, frequency_hz):
@@ -87,7 +87,13 @@ class NativeProcessor:
 
     @property
     def repeats(self):
-        return set(self.core.repeats())
+        core = self.core
+
+        class Episodes(set):
+            def clear(self):
+                core.clear_repeats()
+                super().clear()
+        return Episodes(core.repeats())
 
     @property
     def measurements(self):

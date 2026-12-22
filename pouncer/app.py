@@ -6146,10 +6146,16 @@ class PouncerApp:
     def _sorted_visible(self) -> list[Spot]:
         items = self._visible_spots(band=self._view_band_now())
         key = self._sort_key(self.sort_col)
-        present = [s for s in items if key(s) is not None]
-        missing = [s for s in items if key(s) is None]
-        present.sort(key=key, reverse=self.sort_reverse)
-        ordered = present + missing
+        from .native import _pouncer
+        if _pouncer and self.sort_col in ("freq", "snr", "conf", "wpm", "time"):
+            items = list(items)
+            indices = _pouncer.rank([key(s) for s in items], self.sort_reverse)
+            ordered = [items[i] for i in indices]
+        else:
+            present = [s for s in items if key(s) is not None]
+            missing = [s for s in items if key(s) is None]
+            present.sort(key=key, reverse=self.sort_reverse)
+            ordered = present + missing
         return self._apply_pin(ordered) if hasattr(self, "_apply_pin") else ordered
 
     def _on_freq_spot(self, spots: list[Spot]) -> Spot | None:

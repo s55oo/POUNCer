@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import time
 
+from .native import _pouncer
+
 WINDOW_S = 600
 KHZ = 0.5
 MAX_CALLS = 20000
@@ -28,6 +30,9 @@ _BY_N = {0: 20, 1: 35, 2: 60, 3: 72, 4: 80, 5: 85}
 
 def score(receivers: int, quality: int = 0, validated: bool = False,
           backed: bool = False, corrected: bool = False, person: bool = False) -> int:
+    if _pouncer:
+        return _pouncer.score(int(receivers or 0), int(quality or 0), bool(validated),
+                              bool(backed), bool(corrected), bool(person))
     n = max(int(receivers or 0), int(quality or 0))
     if person and n == 0:
         return 60
@@ -77,3 +82,24 @@ class Evidence:
                 q = max(q, qq)
                 v = v or vv
         return n, q, v
+
+
+class NativeEvidence:
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self.core = _pouncer.Evidence(WINDOW_S, KHZ, MAX_CALLS)
+
+    def note(self, call, band, khz, receiver, quality=0, validated=False, now=None):
+        self.core.note(((call or "").upper(), band), (receiver or "?").upper().split("-")[0],
+                       float(khz), self.clock() if now is None else now,
+                       int(quality or 0), bool(validated))
+
+    def prune(self, now=None):
+        self.core.prune(self.clock() if now is None else now)
+
+    def count(self, call, band, khz, now=None):
+        return self.core.count(((call or "").upper(), band), float(khz),
+                               self.clock() if now is None else now)
+
+
+CollectorEvidence = NativeEvidence if _pouncer else Evidence

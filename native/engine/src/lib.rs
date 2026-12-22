@@ -410,6 +410,15 @@ impl Engine {
             .values()
             .map(|h| (public_key(&h.obs), h.obs.clone(), h.deadline, h.reset))
     }
+    pub fn set_contest_cw(&mut self, value: bool) {
+        self.cfg.contest_cw = value;
+    }
+    pub fn clear_repeats(&mut self) {
+        let keys: Vec<_> = self.repeats.all_keys().cloned().collect();
+        for key in keys {
+            self.repeats.remove(&key);
+        }
+    }
     pub fn repeat_keys(&self) -> Vec<(String, String, String)> {
         self.repeats
             .all_keys()

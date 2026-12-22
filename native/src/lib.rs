@@ -1,3 +1,4 @@
+mod display;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -171,10 +172,12 @@ impl Processor {
         history: bool,
         admit: bool,
         replay: bool,
+        contest_cw: bool,
         trust: f64,
         received_at: Option<f64>,
         callback: Option<Py<PyAny>>,
     ) -> PyResult<ResultRow<'p>> {
+        self.0.set_contest_cw(contest_cw);
         let role = match role {
             "local" => Role::Local,
             "rbn" => Role::Rbn,
@@ -249,6 +252,9 @@ impl Processor {
             .map(|(k, o, d, r)| (k, Record(o), d, r))
             .collect()
     }
+    fn clear_repeats(&mut self) {
+        self.0.clear_repeats()
+    }
     fn repeats(&self) -> Vec<(String, String, String)> {
         self.0.repeat_keys()
     }
@@ -265,5 +271,8 @@ impl Processor {
 }
 #[pymodule]
 fn _pouncer(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<display::Evidence>()?;
+    m.add_function(wrap_pyfunction!(display::score, m)?)?;
+    m.add_function(wrap_pyfunction!(display::rank, m)?)?;
     m.add_class::<Processor>()
 }

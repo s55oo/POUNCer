@@ -16,8 +16,8 @@ from . import traffic
 
 class Collector:
     def __init__(self, config=None, clock=None):
-        from .confidence import Evidence
-        self.evidence = Evidence()
+        from .confidence import CollectorEvidence
+        self.evidence = CollectorEvidence()
         self.engine = SpotProcessor(config, **({"clock": clock} if clock else {}))
         self.enabled = None
         self.epochs = {}
@@ -110,7 +110,16 @@ class Collector:
         if not spots:
             return
         call = (call or "").upper()
-        for s in list(spots.values()):
+        # Spot.key rounds to 100 Hz. Allow for rounding at both endpoints
+        # and retain the exact 500 Hz comparison below.
+        if len(spots) > 16:
+            center = round(freq_khz * 10)
+            nearby = (spots.get((call, f)) for f in range(center - 6, center + 7))
+        else:
+            nearby = spots.values()
+        for s in nearby:
+            if s is None:
+                continue
             if s.dxcall.upper() != call or abs(s.freq_khz - freq_khz) > 0.5:
                 continue
             n, q, v = self.evidence.count(call, band_from_khz(s.freq_khz), s.freq_khz)
