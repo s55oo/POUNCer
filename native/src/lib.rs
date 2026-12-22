@@ -256,6 +256,9 @@ impl Processor {
             .map(|(k, o, d, r)| (k, Record(o), d, r))
             .collect()
     }
+    fn enable_continuity_trial(&mut self, calls: Vec<String>) {
+        self.0.continuity_trial = Some(calls.into_iter().collect());
+    }
     fn enable_alias_trial(&mut self) {
         self.0.trial_alias_guard = true;
     }

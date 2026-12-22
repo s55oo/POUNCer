@@ -112,6 +112,80 @@ impl Engine {
         }
         (owner, channels.len() >= 4 && !returned)
     }
+    // Used only after ordinary admission has succeeded. Repeated sightings
+    // must span minutes. A distant intervening report breaks continuity.
+    fn established(&self, o: &Spot, hz: f64, before: f64, historical: bool) -> bool {
+        let Some(stamp) = o.stamp else { return false };
+        let mut minutes = HashSet::new();
+        let mut last_move = f64::NEG_INFINITY;
+        for (_, p) in self.history.group(&o.ep()) {
+            if p.at >= before || p.at > o.at || p.stamp > stamp {
+                continue;
+            }
+            if (p.hz - hz).abs() > 500. {
+                last_move = last_move.max(p.at);
+            }
+        }
+        for (_, p) in self.history.group(&o.ep()) {
+            if p.at > last_move
+                && p.at < before
+                && p.stamp < stamp
+                && (90.0..=420.).contains(&(o.at - p.at))
+                && (p.hz - hz).abs() <= 250.
+            {
+                minutes.insert(p.stamp);
+            }
+        }
+        minutes.len() >= 2 || historical && !minutes.is_empty()
+    }
+
+    // Score each coherent frequency window independently. For a mirrored
+    // receiver take only its freshest contribution, in quarter-vote units.
+    fn rival_weight(&self, o: &Spot, d: &Decision, now: f64, before: f64) -> usize {
+        let r = self.cfg.cw_conflict_hz;
+        let mut reports = vec![];
+        for (_, v) in self
+            .cw
+            .group(&Index::Id((o.band, o.mode.clone(), d.occupant.clone())))
+        {
+            if v.at >= before || !self.fresh(v, now) || (v.hz - d.hz).abs() > r {
+                continue;
+            }
+            let age = (now - v.at).max(now - v.stamp.unwrap() as f64 - 59.);
+            reports.push((
+                v.hz,
+                &v.base,
+                if age < 60. {
+                    4
+                } else if age < 120. {
+                    2
+                } else {
+                    1
+                },
+            ));
+        }
+        reports.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best = 0;
+        let mut bases = HashMap::new();
+        for (i, (low, _, _)) in reports.iter().enumerate() {
+            if i > 0 && reports[i - 1].0 == *low {
+                continue;
+            }
+            bases.clear();
+            for &(hz, base, weight) in &reports[i..] {
+                if hz - low > r {
+                    break;
+                }
+                let score = bases.entry(base).or_insert(0);
+                *score = weight.max(*score);
+            }
+            if bases.len() >= 10 && bases.values().filter(|&&w| w == 4).count() >= 3 {
+                best = best.max(bases.values().sum::<usize>());
+            }
+        }
+        best
+    }
+
     pub(super) fn contest(
         &mut self,
         o: &Spot,
@@ -197,7 +271,7 @@ impl Engine {
         // A live, very strong near-spelling may produce a systematic
         // decoder error across more than the usual 3-5 receivers. Wait for
         // stronger evidence, never rewrite the call. A quiet run yields.
-        if self.trial_alias_guard
+        if (self.trial_alias_guard || self.continuity_trial.is_some())
             && contest
             && !trusted
             && best.0 >= 3
@@ -205,11 +279,27 @@ impl Engine {
             && votes.len() * 3 <= best.1
             && process::edit_one(&o.call, &d.occupant)
         {
-            d.support = votes.len();
-            d.required = best.1 / 3 + 1;
-            d.occupant_support = best.1;
-            self.inc("trial_alias_held");
-            return Some("trial-alias");
+            let required = if let Some(calls) = &self.continuity_trial {
+                let weight = self.rival_weight(o, d, now, before);
+                if weight < 12 * votes.len() {
+                    self.inc("trial_freshness_release");
+                    0
+                } else if self.established(o, d.hz, before, calls.contains(o.call.as_str())) {
+                    self.inc("trial_continuity_release");
+                    0
+                } else {
+                    weight / 12 + 1
+                }
+            } else {
+                best.1 / 3 + 1
+            };
+            if required > votes.len() {
+                d.support = votes.len();
+                d.required = required;
+                d.occupant_support = best.1;
+                self.inc("trial_alias_held");
+                return Some("trial-alias");
+            }
         }
         d.occupant.clear();
         if contest {

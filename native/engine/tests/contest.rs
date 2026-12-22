@@ -172,3 +172,74 @@ fn alias_trial_respects_quiet_runner() {
         .output
         .is_some());
 }
+
+fn continuity(known: &[&str]) -> Engine {
+    let mut e = Engine::new(Config {
+        contest_cw: true,
+        ..Default::default()
+    })
+    .unwrap();
+    e.trust_quality = Some(3.);
+    e.continuity_trial = Some(known.iter().map(|s| s.to_string()).collect());
+    e
+}
+
+fn challenge(e: &mut Engine, t: i64, call: &str, f: &str) -> Decision {
+    for rx in ["K1A", "K2B"] {
+        assert!(spot(e, t, rx, call, f).held);
+    }
+    spot(e, t, "K3C", call, f)
+}
+
+#[test]
+fn continuity_needs_recent_independent_rival_bases() {
+    for count in [1, 2, 3] {
+        let mut e = continuity(&[]);
+        run(&mut e, 0, "PJ2T", 15 - count, "14019.5");
+        for i in 0..count {
+            spot(&mut e, 65, &format!("F{i}A"), "PJ2T", "14019.5");
+        }
+        let d = challenge(&mut e, 70, "PJ4T", "14019.6");
+        if count == 3 {
+            assert_eq!(d.reason, "trial-alias");
+            assert_eq!(d.required, 4);
+        } else {
+            assert!(d.output.is_some());
+        }
+    }
+}
+
+#[test]
+fn continuity_reduces_the_weight_of_old_reports() {
+    let mut e = continuity(&[]);
+    run(&mut e, 0, "PJ2T", 12, "14019.5");
+    for i in 0..3 {
+        spot(&mut e, 125, &format!("F{i}A"), "PJ2T", "14019.5");
+    }
+    assert!(challenge(&mut e, 130, "PJ4T", "14019.6").output.is_some());
+}
+
+#[test]
+fn continuity_uses_only_same_band_and_resets_after_a_move() {
+    for (prior, known, expected) in [
+        (vec![], true, false),
+        (vec!["7013.3"], false, false),
+        (vec!["7013.3"], true, true),
+        (vec!["7013.4"], true, false),
+        (vec!["14013.1"], true, false),
+        (vec!["7013.3", "7013.2"], false, true),
+        (vec!["7013.3", "7014.2"], true, false),
+    ] {
+        let mut e = if known {
+            continuity(&["S53M"])
+        } else {
+            continuity(&[])
+        };
+        for (i, f) in prior.iter().enumerate() {
+            spot(&mut e, i as i64 * 60, "Z1Z", "S53M", f);
+        }
+        run(&mut e, 270, "S53X", 12, "7013.1");
+        let d = challenge(&mut e, 280, "S53M", "7013.1");
+        assert_eq!(d.output.is_some(), expected, "{prior:?} {known} {d:?}");
+    }
+}

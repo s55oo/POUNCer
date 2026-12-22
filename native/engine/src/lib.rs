@@ -128,6 +128,8 @@ pub struct Options {
 pub struct Engine {
     /// Offline experiment only. No desktop setting enables this policy.
     pub trial_alias_guard: bool,
+    /// Some enables the continuity experiment, even without historical calls.
+    pub continuity_trial: Option<HashSet<String>>,
     pub trust_quality: Option<f64>,
     pub admission: Option<Admission>,
     pub observation: Option<Obs>,
@@ -164,6 +166,7 @@ impl Engine {
         let vote = c.corroboration_seconds;
         Ok(Self {
             trial_alias_guard: false,
+            continuity_trial: None,
             trust_quality: None,
             admission: None,
             observation: None,

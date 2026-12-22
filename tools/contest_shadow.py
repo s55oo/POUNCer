@@ -9,7 +9,10 @@ import tempfile
 from statistics import median
 import zipfile
 
-from contest_replay import reports
+if __package__:
+    from .contest_replay import reports
+else:
+    from contest_replay import reports
 
 
 def one_edit(a, b):

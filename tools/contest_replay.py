@@ -37,16 +37,25 @@ def reports(paths, start, hours=24):
                     yield t, wire, row
 
 
-def replay(paths, start, output, contest=True, trial=False, hours=24):
+def replay(paths, start, output, contest=True, trial=False, hours=24, continuity=False, history=None):
     engine = SpotProcessor({"contest_cw": contest}, clock=lambda: t)
-    if trial:
+    if continuity:
+        known = []
+        if history:
+            if __package__:
+                from .contest_shadow import histories
+            else:
+                from contest_shadow import histories
+            known = sorted(histories(history))
+        engine.core.enable_continuity_trial(known)
+    elif trial:
         engine.core.enable_alias_trial()
     digest = hashlib.sha256()
     counts = Counter()
     begin = time.perf_counter()
     with ExitStack() as stack:
         dest = stack.enter_context(output.open("w", newline=""))
-        if trial:
+        if trial or continuity:
             holds = csv.writer(stack.enter_context(output.with_suffix(".holds.csv").open("w", newline="")))
             holds.writerow(["utc", "call", "hz", "rival", "support", "rival_support", "required"])
         writer = csv.writer(dest)
@@ -59,7 +68,7 @@ def replay(paths, start, output, contest=True, trial=False, hours=24):
                 continue
             reason = ev.get("reason", "unparsed")
             counts[reason] += 1
-            if trial and reason == "trial-alias":
+            if (trial or continuity) and reason == "trial-alias":
                 holds.writerow([t, ev["call"], round(ev["frequency_hz"]), ev["occupant"],
                                 ev["support"], ev["occupant_support"], ev["required"]])
             if out:
@@ -79,12 +88,18 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--hours", type=int, default=24)
     parser.add_argument("--standard", action="store_true")
-    parser.add_argument("--alias-trial", action="store_true", help="Rust-only experiment")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--continuity-trial", action="store_true")
+    parser.add_argument("--history", type=Path, help="session.zip with historical SH6 shards")
+    group.add_argument("--alias-trial", action="store_true", help="Rust-only experiment")
     args = parser.parse_args()
     if args.hours <= 0:
         parser.error("--hours must be positive")
-    if args.alias_trial and (args.standard or SpotProcessor is not NativeProcessor):
-        parser.error("--alias-trial requires Rust and contest mode")
+    if args.history and not args.continuity_trial:
+        parser.error("--history requires --continuity-trial")
+    if (args.alias_trial or args.continuity_trial) and (args.standard or SpotProcessor is not NativeProcessor):
+        parser.error("Trials require Rust and contest mode")
     dt = datetime.fromisoformat(args.start)
     start = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
-    replay(args.archives, start, args.output, not args.standard, args.alias_trial, args.hours)
+    replay(args.archives, start, args.output, not args.standard, args.alias_trial, args.hours,
+           args.continuity_trial, args.history)
