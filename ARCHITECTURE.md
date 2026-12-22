@@ -1,12 +1,12 @@
 # POUNCer — Architecture & Developer Guide
 
-POUNCer is a small, **standard-library-only** Windows desktop tool that follows
+POUNCer is a Windows desktop tool that follows
 your N1MM Logger+ radio frequency and shows live Reverse Beacon Network (RBN)
 spots for the band you are on — filtered to a chosen skimmer (default
 `S53WW`) and to calls you still need. Clicking/tapping a spot QSYs the radio in
 N1MM and types the callsign into the Entry Window **without transmitting**.
 
-- Runtime: Python 3.10+ (developed on 3.14), `tkinter` GUI, no third-party deps.
+- Runtime: Python 3.10+ (developed on 3.14), `tkinter` GUI, bundled Rust spot processing with a standard-library Python fallback.
 - Target: Windows (uses `ctypes` for window focus + `SendInput` keystrokes).
 - Distributed as a single `dist\POUNCer.exe` (PyInstaller, `--onefile --noconsole`).
 - Every network connection, port and message format (N1MM UDP, RBN / cluster
@@ -547,6 +547,11 @@ to `_forward_key(key)` → `_press_key(key)`, returning `"break"`.
 
 ## 10. Build & run
 
+A source checkout runs with Python alone. Release builds require stable Rust,
+Cargo and a platform linker (MSVC Build Tools on Windows). See the
+[native build and replay guide](docs/RUST.md) for backend selection, timing
+and parity checks.
+
 ```
 run.bat                 # python -m pouncer --config config.ini
 build.bat               # PyInstaller -> dist\POUNCer.exe (+ copies config.ini)
@@ -891,8 +896,9 @@ check (`rbn = "paused"` → ok). Any radio back on CW → not paused at once, cl
 
 ## Receiver-aware collector
 
-`spot_processing.py` is imported from s53zo/spot-collector GoCluster at
-196eb94 (MIT notice included). `collector.py` bridges its byte-oriented engine
+`native/engine` adapts the MIT spot-collector engine from 54d38df.
+`pouncer/native.py` selects the PyO3 module or the Python reference
+`spot_processing.py` (originally from 196eb94). `collector.py` bridges the engine
 to POUNCer's Spot records. Reader threads tag original observations with route
 and connection epoch, then `_on_raw_spot` enqueues copies into a bounded evidence
 queue. Routed originals skip the legacy filtered spot queue. `_drain_spots`

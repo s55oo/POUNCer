@@ -9,7 +9,8 @@
 import sys
 
 # the Sun Valley ttk theme (dark / light looks): Tcl files + sprites
-datas = [('pouncer/sunvalley', 'pouncer/sunvalley'), ('pouncer/icon', 'pouncer/icon')]
+datas = [('native/engine/LICENSE', 'licenses/spot-engine'),
+         ('pouncer/sunvalley', 'pouncer/sunvalley'), ('pouncer/icon', 'pouncer/icon')]
 runtime_hooks = []
 if sys.platform == 'darwin':
     import certifi

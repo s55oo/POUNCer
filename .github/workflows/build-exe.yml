@@ -65,6 +65,10 @@ jobs:
         run: python tools/build_native.py
       - name: Rust engine tests
         run: cargo test --locked --release -p spot-engine
+      - name: Python fallback collector tests
+        env:
+          POUNCER_ENGINE: python
+        run: python -m unittest tests.test_collector_regressions tests.test_contest_cw tests.test_confidence
       - name: Tests
         env:
           POUNCER_ENGINE: rust
@@ -213,6 +217,10 @@ jobs:
         run: python tools/build_native.py
       - name: Rust engine tests
         run: cargo test --locked --release -p spot-engine
+      - name: Python fallback collector tests
+        env:
+          POUNCER_ENGINE: python
+        run: python -m unittest tests.test_collector_regressions tests.test_contest_cw tests.test_confidence
       - name: Tests
         env:
           POUNCER_ENGINE: rust
