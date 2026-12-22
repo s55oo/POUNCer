@@ -543,6 +543,8 @@ class PouncerApp:
         self._net_bar_text = ""
         self.spot_queue: "queue.Queue[Spot]" = queue.Queue(maxsize=20000)
         self._collector_incoming = queue.Queue(maxsize=20000)
+        self._drain_scheduled = False
+        self._collector_drops = 0
         # cache/nonPublishedSpots.log: wanted spots that never reached port 10000
         from .unpublished import UnpublishedLog
         self._unpub = UnpublishedLog(config.run_history_dir or "cache")
@@ -3656,6 +3658,9 @@ class PouncerApp:
         req, phones = self.web.load() if self.web is not None else (0, 0)
         out = {"spots": len(self.spots), "spots_in_per_min": round(p["spots_in"] / mins),
                "rbn_per_min": round(p["raw"] / mins), "queue": self.spot_queue.qsize(),
+               "collector_queue": self._collector_incoming.qsize(),
+               "team_queue": self._team_queue.qsize(),
+               "collector_drops_total": self._collector_drops,
                "ticks_per_min": round(p["ticks"] / mins),
                "tick_avg_ms": round(p["tick_ms"] / p["ticks"], 1) if p["ticks"] else "",
                "tick_max_ms": round(p["tick_max"], 1), "rebuilds_per_min": round(p["rebuilds"] / mins),
@@ -4236,7 +4241,25 @@ class PouncerApp:
                 del seen[k]
         return False
 
+    def _continue_drain(self) -> None:
+        self._drain_scheduled = False
+        try:
+            self._drain_spots()
+        except Exception:
+            # The normal refresh will retry, even after a failed continuation.
+            log.exception("spot queue continuation failed")
+
     def _drain_spots(self) -> None:
+        # Only the Tk owner schedules continuations. Give each queue a turn
+        # even when another queue is continuously refilled. Check every
+        # eight records to amortize the clock read.
+        timed = hasattr(self, "_drain_scheduled")
+        def budget():
+            return time.perf_counter() + 0.005 if timed else None
+
+        def due(n, deadline):
+            return deadline is not None and n and n % 8 == 0 and time.perf_counter() >= deadline
+
         replay_requested = False
         incoming = getattr(self, "_collector_incoming", None)
         if incoming is not None:
@@ -4244,7 +4267,10 @@ class PouncerApp:
             collector = getattr(self, "_collector", None)
             if collector is None:
                 collector = self._collector = Collector(self._collector_policy())
-            for _ in range(500):
+            deadline = budget()
+            for index in range(500):
+                if due(index, deadline):
+                    break
                 try:
                     raw = incoming.get_nowait()
                 except queue.Empty:
@@ -4269,7 +4295,8 @@ class PouncerApp:
                     break
         got = 0
         drained = 0
-        while got < 500 and drained < 2000:
+        deadline = budget()
+        while got < 500 and drained < 2000 and not due(drained, deadline):
             try:
                 spot = self.spot_queue.get_nowait()
             except queue.Empty:
@@ -4313,7 +4340,10 @@ class PouncerApp:
                 self.team.send_spot(self._spot_dict(spot))
             self._serve(spot)                 # N1MM's telnet clients (never N1MM's own)
         # spots passed on by the team master (slave): use, don't pass on
-        while got < 1000:
+        deadline = budget()
+        for index in range(1000):
+            if got >= 1000 or due(index, deadline):
+                break
             try:
                 spot = self._team_queue.get_nowait()
             except queue.Empty:
@@ -4357,6 +4387,12 @@ class PouncerApp:
                     incoming.put_nowait(("readmit",))
                 except queue.Full:
                     pass
+
+        if (timed and not self._drain_scheduled and
+                any(not q.empty() for q in (incoming, self.spot_queue, self._team_queue)
+                    if q is not None)):
+            self.root.after(5, self._continue_drain)
+            self._drain_scheduled = True
 
     # ---- the traffic console's yellow lines --------------------------------------
     def _console_spot(self, src: str, txt: str):
@@ -5548,7 +5584,7 @@ class PouncerApp:
             try:
                 incoming.put_nowait(dataclasses.replace(spot))
             except queue.Full:
-                pass  # keep evidence/admission bounded under overload
+                self._collector_drops = getattr(self, "_collector_drops", 0) + 1
         p = getattr(self, "_perf", None)
         if p is not None:
             p["raw"] += 1

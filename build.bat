@@ -11,14 +11,14 @@ rem (that needs Visual Studio Build Tools / a C compiler).
 setlocal
 cd /d "%~dp0"
 python tools\build_native.py
-if errorlevel 1 goto :err
+if not "%errorlevel%"=="0" goto :err
 python -m PyInstaller --noconfirm --clean --distpath dist --workpath build POUNCer.spec
-if errorlevel 1 goto :err
+if not "%errorlevel%"=="0" goto :err
 python -m PyInstaller --noconfirm --clean --distpath dist --workpath build N1MMautostarter.spec
-if errorlevel 1 goto :err
+if not "%errorlevel%"=="0" goto :err
 
 start /wait "" dist\POUNCer.exe --native-check
-if errorlevel 1 goto :err
+if not "%errorlevel%"=="0" goto :err
 
 rem Ship the editable config alongside the exe.
 copy /y config.ini dist\config.ini >nul

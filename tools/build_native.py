@@ -23,6 +23,12 @@ dest = root / "pouncer" / ("_pouncer.pyd" if os.name == "nt" else "_pouncer.abi3
 with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
     staging = Path(tmp) / dest.name
     shutil.copyfile(artifact, staging)
-    os.replace(staging, dest)
+    try:
+        os.replace(staging, dest)
+    except PermissionError as exc:
+        if os.name != "nt":
+            raise
+        raise SystemExit(f"Cannot replace {dest}. Close any POUNCer source instances "
+                         f"using the extension, then rebuild. {exc}") from exc
 subprocess.run([sys.executable, "-c", "from pouncer._pouncer import Processor"],
                cwd=root, check=True)

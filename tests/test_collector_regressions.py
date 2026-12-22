@@ -349,6 +349,34 @@ class AuditedAppTests(unittest.TestCase):
             P._drain_spots(app)
         self.assertEqual(threads, [threading.get_ident()])
 
+    def test_rejected_team_packets_have_a_dequeue_limit(self):
+        P, app, served = self.app()
+        app._beacon_out = lambda spot: True
+        item = parse_spot(line().decode())
+        for _ in range(1001):
+            app._team_queue.put(item)
+        P._drain_spots(app)
+        self.assertEqual(app._team_queue.qsize(), 1)
+        self.assertEqual(served, [])
+
+    def test_only_one_continuation_drains_a_burst(self):
+        P, app, served = self.app()
+        callbacks = []
+        app.root = types.SimpleNamespace(after=lambda ms, fn: callbacks.append(fn))
+        app._drain_scheduled = False
+        app._continue_drain = P._continue_drain.__get__(app)
+        app._drain_spots = P._drain_spots.__get__(app)
+        for _ in range(1100):
+            app._collector_incoming.put(("rbn", 0))
+        app._drain_spots()
+        app._drain_spots()
+        self.assertEqual(len(callbacks), 1)
+        while callbacks:
+            callbacks.pop(0)()
+        self.assertFalse(app._drain_scheduled)
+        self.assertTrue(app._collector_incoming.empty())
+        self.assertEqual(served, [])
+
     def test_hold_survives_ui_batch_boundary_until_queued_support_is_learned(self):
         P, app, served = self.app()
         now = [START]
