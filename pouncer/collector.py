@@ -6,7 +6,8 @@ Unwanted receivers can supply evidence without consuming an output episode.
 from collections import OrderedDict
 from dataclasses import replace
 
-from .spot_processing import SpotProcessor, _IndexedStore, parse_spot as parse_header
+from .native import SpotProcessor
+from .spot_processing import _IndexedStore, parse_spot as parse_header
 from .clusterserver import spot_comment, dx_line
 from .config import TELNETS
 from .bands import band_from_khz

@@ -45,16 +45,25 @@ impl Engine {
                 && age <= self.cfg.max_age_seconds
         })
     }
-    pub(super) fn record_cw(&mut self, o: &Obs, prior: Option<&Obs>) {
+    pub(super) fn record_cw(&mut self, o: &Obs, prior: Option<&Obs>, now: f64) {
         let Some(stamp) = o.stamp else { return };
         if !o.skimmer {
             return;
         }
-        self.cw.put(o.key(), o.clone(), o.at, [self.bin(o)]);
-        if self.cfg.contest_cw && self.fresh(o, o.at) {
+        self.cw
+            .put(o.key(), o.clone(), o.at, [self.bin(o), Index::Id(o.id())]);
+        if self.cfg.contest_cw && self.fresh(o, now) {
             let mut key = (o.ep(), o.source.clone(), stamp, o.hz.to_bits(), None);
             if self.history.get(&key).is_some() {
-                if !prior.is_some_and(|v| v.skimmer && (v.hz - o.hz).abs() > 300.) {
+                let moved = if self.trust_quality.is_some() {
+                    self.history
+                        .group(&o.ep())
+                        .last()
+                        .is_some_and(|(_, v)| (v.hz - o.hz).abs() > 300.)
+                } else {
+                    prior.is_some_and(|v| v.skimmer && (v.hz - o.hz).abs() > 300.)
+                };
+                if !moved {
                     return;
                 }
                 key.4 = Some(o.at.to_bits())
@@ -113,6 +122,7 @@ impl Engine {
         let r = self.cfg.cw_conflict_hz;
         let contest = self.cfg.contest_cw;
         let fresh = self.fresh(o, now);
+        let mut trusted = self.trusted(o);
         let mut calls = IndexMap::<S, Vec<_>>::new();
         let mut votes = HashSet::new();
         let mut discovery = HashSet::new();
@@ -129,6 +139,9 @@ impl Engine {
             let dist = (v.hz - d.hz).abs();
             let age = (now - v.at).max(now - v.stamp.unwrap() as f64 - 59.);
             if o.call == v.call && fresh {
+                if dist <= r {
+                    trusted |= self.trusted(&v)
+                }
                 let sep = dist.max((v.hz - o.hz).abs());
                 if sep <= r {
                     votes.insert(v.base.clone());
@@ -162,7 +175,7 @@ impl Engine {
                 d.occupant = call.clone()
             }
         }
-        if votes.len() < best.0 {
+        if !trusted && votes.len() < best.0 {
             if held.is_none() {
                 self.conflicts.put(
                     (o.ep(), d.hz.to_bits()),
@@ -188,7 +201,7 @@ impl Engine {
             } else {
                 (false, false)
             };
-            if !owner && (hopping || discovery.len() < 2) {
+            if !owner && (hopping || (!trusted && discovery.len() < 2)) {
                 d.support = discovery.len();
                 d.required = 2;
                 self.inc("cw_contest_held");
@@ -200,5 +213,56 @@ impl Engine {
             }
         }
         None
+    }
+}
+
+impl Engine {
+    fn trusted(&self, o: &Spot) -> bool {
+        self.trust_quality
+            .is_some_and(|n| n > 0. && (f64::from(o.quality) >= n || o.confidence == Some(b'V')))
+    }
+    pub fn confirmed_cw(&self, call: &str, band: &str, hz: f64, now: f64) -> bool {
+        let Some(b) = BANDS.iter().position(|v| v.2.eq_ignore_ascii_case(band)) else {
+            return false;
+        };
+        let r = self.cfg.cw_conflict_hz.min(100.);
+        let mut reports = vec![];
+        for (_, o) in self.cw.group(&Index::Id((
+            b as u8,
+            "CW".into(),
+            call.to_ascii_uppercase().into(),
+        ))) {
+            if (o.hz - hz).abs() > r
+                || !self.fresh(o, now)
+                || (now - o.at).max(now - o.stamp.unwrap() as f64 - 59.) >= 60.
+            {
+                continue;
+            }
+            if self.trusted(o) {
+                return true;
+            }
+            reports.push((o.hz, o.base.clone(), true))
+        }
+        strength(reports, r).1 >= 3
+    }
+    pub fn confirm(&mut self, w: &Obs, c: &Obs, now: f64) -> Option<Decision> {
+        let r = if self.cfg.contest_cw {
+            self.cfg.cw_conflict_hz.max(300.)
+        } else {
+            self.cfg.cw_conflict_hz
+        };
+        if self.cw.get(&w.key())?.sequence != w.sequence
+            || !self.fresh(w, now)
+            || !self.fresh(c, now)
+            || !c.skimmer
+            || w.call != c.call
+            || w.band != c.band
+            || w.base == c.base
+            || (w.hz - c.hz).abs() > r
+            || (w.stamp? - c.stamp?).abs() as f64 >= self.cfg.cw_conflict_seconds + 60.
+        {
+            return None;
+        }
+        Some(self.reselect(w, now))
     }
 }

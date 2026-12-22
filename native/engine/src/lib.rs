@@ -26,7 +26,7 @@ pub enum Role {
     Gc,
     Cluster,
 }
-type Obs = Arc<Spot>;
+pub type Obs = Arc<Spot>;
 type Id = (u8, S, S);
 type Key = (S, S, Id);
 type Owner = (S, S, u8);
@@ -117,7 +117,18 @@ impl Decision {
     }
 }
 pub type Event = (Arc<Spot>, Decision);
+pub type Admission = Box<dyn Fn(&Spot, &[u8], &str, f64) -> bool + Send>;
+#[derive(Default)]
+pub struct Options {
+    pub admit: bool,
+    pub replay: bool,
+    pub received_at: Option<f64>,
+}
 pub struct Engine {
+    pub trust_quality: Option<f64>,
+    pub admission: Option<Admission>,
+    pub observation: Option<Obs>,
+    sequence: u64,
     cfg: Config,
     pub counts: HashMap<Label, usize>,
     last: f64,
@@ -149,6 +160,10 @@ impl Engine {
         let cw = c.cw_conflict_seconds;
         let vote = c.corroboration_seconds;
         Ok(Self {
+            trust_quality: None,
+            admission: None,
+            observation: None,
+            sequence: 0,
             counts: HashMap::new(),
             last: f64::NEG_INFINITY,
             measurements: Store::new(n, pair, false),
@@ -375,5 +390,42 @@ mod stress {
             start.elapsed()
         );
         assert_eq!(e.drain(3., false).len(), 512);
+    }
+}
+
+pub type HoldKey = (String, String, String, String, String);
+fn public_key(o: &Spot) -> HoldKey {
+    (
+        o.source.to_string(),
+        o.base.to_string(),
+        o.call.to_string(),
+        BANDS[o.band as usize].2.to_owned(),
+        o.mode.to_string(),
+    )
+}
+impl Engine {
+    pub fn holds(&self) -> impl Iterator<Item = (HoldKey, Obs, f64, bool)> + '_ {
+        self.holds
+            .values()
+            .map(|h| (public_key(&h.obs), h.obs.clone(), h.deadline, h.reset))
+    }
+    pub fn repeat_keys(&self) -> Vec<(String, String, String)> {
+        self.repeats
+            .all_keys()
+            .map(|(b, m, c)| (BANDS[*b as usize].2.into(), m.to_string(), c.to_string()))
+            .collect()
+    }
+    pub fn measurement_count(&self) -> usize {
+        self.measurements.len()
+    }
+    pub fn all_alignments(&mut self, t: f64) -> Vec<Alignment> {
+        self.prune(t);
+        let sources: HashSet<S> = self
+            .measurements
+            .values()
+            .map(|o| o.source.clone())
+            .chain(self.samples.all_keys().map(|k| k.0 .0.clone()))
+            .collect();
+        self.alignment(t, &sources.iter().map(|s| s.as_str()).collect::<Vec<_>>())
     }
 }

@@ -34,17 +34,33 @@ impl Engine {
         now: f64,
         history: bool,
     ) -> Decision {
+        self.receive(
+            source,
+            role,
+            line,
+            now,
+            history,
+            Options {
+                admit: true,
+                ..Options::default()
+            },
+        )
+    }
+    pub fn receive(
+        &mut self,
+        source: &str,
+        role: Role,
+        line: &[u8],
+        now: f64,
+        history: bool,
+        opt: Options,
+    ) -> Decision {
+        self.observation = None;
         self.inc("received_lines");
         let pass = || Decision {
             reason: "pass",
             basis: "-",
             output: Some(line.to_vec()),
-            ..Default::default()
-        };
-        let reject = |detail| Decision {
-            detail,
-            reason: "rejected",
-            basis: "-",
             ..Default::default()
         };
         if history || !self.cfg.enabled {
@@ -54,18 +70,37 @@ impl Engine {
         let Some(spot) = wire::evidence(line, source, role, now) else {
             return pass();
         };
+        let mut spot = spot;
+        self.sequence += 1;
+        spot.sequence = self.sequence;
+        spot.at = opt.received_at.unwrap_or(now).min(now);
         let o = Arc::new(spot);
+        let desktop = self.trust_quality.is_some();
+        let reject = |detail| Decision {
+            detail,
+            reason: if desktop { detail } else { "rejected" },
+            basis: if desktop { "input" } else { "-" },
+            call: o.call.clone(),
+            hz: o.hz,
+            ..Default::default()
+        };
         self.inc("parsed_spots");
         if self.stale(&o, now) {
             self.inc("stale_spots");
-            return reject("stale");
+            return reject(if !desktop {
+                "stale"
+            } else if now > o.stamp.unwrap() as f64 {
+                "too-old"
+            } else {
+                "time-in-future"
+            });
         }
         let mut allow = true;
         if role == Role::Local
             && self
                 .holds
                 .get(&o.hold_key())
-                .is_some_and(|h| h.reset || now >= h.deadline)
+                .is_some_and(|h| h.reset || (now >= h.deadline && o.at >= h.deadline))
         {
             if self.completed.len() < self.cfg.max_entries {
                 let h = self.holds.shift_remove(&o.hold_key()).unwrap();
@@ -90,20 +125,37 @@ impl Engine {
         if other.and_then(|v| v.stamp) > latest.as_ref().and_then(|v| v.stamp) {
             latest = other.cloned()
         }
+        let older = latest
+            .as_ref()
+            .is_some_and(|p| o.stamp.is_some() && o.stamp < p.stamp);
         if let Some(p) = &latest {
             if o.stamp.is_none() && (o.hz - p.hz).abs() >= 0.005 {
                 self.inc("undated_frequency_conflicts");
                 return reject("undated-frequency-conflict");
             }
-            if o.stamp.is_some() && o.stamp < p.stamp {
+            if older
+                && (!desktop
+                    || p.base == o.base
+                    || (o.hz - p.hz).abs() > self.cfg.corroboration_tolerance_hz)
+            {
                 self.inc("out_of_order_spots");
                 return reject("out-of-order");
             }
         }
-        if o.stamp.is_some() {
-            self.latest.put(id.clone(), o.clone(), now, [ep])
+        if desktop {
+            self.observation = Some(o.with_wire(line))
         }
-        self.record_cw(&o, latest.as_ref());
+        if opt.replay {
+            return if opt.admit {
+                self.reselect(&o.with_wire(line), now)
+            } else {
+                Decision::default()
+            };
+        }
+        if o.stamp.is_some() && !older {
+            self.latest.put(id.clone(), o.clone(), o.at, [ep])
+        }
+        self.record_cw(&o, latest.as_ref(), now);
         let index = Index::Id(id);
         if !self.holds.is_empty() {
             self.changes.touch(&o);
@@ -115,24 +167,68 @@ impl Engine {
             }
         }
         self.measurements
-            .put(o.key(), o.clone(), now, [index.clone(), self.bin(&o)]);
-        self.votes.put(o.key(), o.clone(), now, [index.clone()]);
+            .put(o.key(), o.clone(), o.at, [index.clone(), self.bin(&o)]);
+        self.votes.put(o.key(), o.clone(), o.at, [index.clone()]);
         if role == Role::Local {
             self.origins
                 .put(o.origin.clone(), o.base.clone(), now, [o.base.clone()])
         }
         match role {
-            Role::Local | Role::Rbn => self.locals.put(o.key(), o.clone(), now, []),
-            Role::Gc => self.refs.put(o.key(), o.clone(), now, []),
+            Role::Local | Role::Rbn => self.locals.put(o.key(), o.clone(), o.at, []),
+            Role::Gc => self.refs.put(o.key(), o.clone(), o.at, []),
             _ => (),
+        }
+        if o.at != now {
+            self.prune(now)
         }
         let pop: Vec<_> = self
             .measurements
             .group(&index)
             .map(|x| x.1.clone())
             .collect();
-        let current = self.learn(&pop, &o, now);
+        let current = if now - o.at <= self.cfg.pair_window_seconds {
+            self.learn(&pop, &o, now)
+        } else {
+            self.choose(&self.groups(&pop, Some(&o), None, now))
+                .map(|g| (g.hz, g.basis("corroborated")))
+        };
+        if !opt.admit {
+            return Decision::default();
+        }
+        if role == Role::Local {
+            if let Some(h) = self.holds.get_mut(&o.hold_key()) {
+                if now >= h.deadline && o.at < h.deadline {
+                    h.obs = o.with_wire(line);
+                    self.changes.invalidate();
+                    return Decision::default();
+                }
+            }
+            let deadline = o.at + self.cfg.local_call_hold_seconds;
+            if now >= deadline {
+                return self
+                    .release(
+                        Hold {
+                            obs: o.with_wire(line),
+                            deadline,
+                            reset: false,
+                        },
+                        now,
+                    )
+                    .1;
+            }
+        }
         self.select(&o, now, allow, false, f64::INFINITY, (line, current))
+    }
+    pub(super) fn reselect(&mut self, o: &Obs, now: f64) -> Decision {
+        let pop: Vec<_> = self
+            .measurements
+            .group(&Index::Id(o.id()))
+            .map(|(_, x)| x.clone())
+            .collect();
+        let current = self
+            .choose(&self.groups(&pop, Some(o), None, now))
+            .map(|g| (g.hz, g.basis("corroborated")));
+        self.select(o, now, false, false, f64::INFINITY, (&o.raw, current))
     }
     pub(super) fn local(
         &self,
@@ -253,12 +349,47 @@ impl Engine {
         (o, d)
     }
     pub fn drain(&mut self, now: f64, force: bool) -> Vec<Event> {
+        self.drain_matching(now, force, None, None)
+    }
+    pub fn drain_matching(
+        &mut self,
+        now: f64,
+        force: bool,
+        keys: Option<&[HoldKey]>,
+        through: Option<f64>,
+    ) -> Vec<Event> {
         self.prune(now);
         let mut out = std::mem::take(&mut self.completed);
         if self.holds.is_empty() {
             return out;
         }
-        let keys = self.ready_holds(now, force);
+        let keys = if self.trust_quality.is_some() {
+            self.holds
+                .iter()
+                .filter_map(|(k, h)| {
+                    if keys.is_some_and(|list| !list.contains(&public_key(&h.obs)))
+                        || through.is_some_and(|t| !h.reset && now >= h.deadline && t < h.deadline)
+                    {
+                        return None;
+                    }
+                    let o = &h.obs;
+                    let hz = o.hz
+                        - self
+                            .offset(&o.owner(), now, f64::INFINITY)
+                            .unwrap_or_default();
+                    (force
+                        || h.reset
+                        || now >= h.deadline
+                        || !self
+                            .local(o, hz, now, f64::INFINITY)
+                            .0
+                            .starts_with("pending-local-call"))
+                    .then(|| k.clone())
+                })
+                .collect()
+        } else {
+            self.ready_holds(now, force)
+        };
         for k in keys {
             let h = self.holds.shift_remove(&k).unwrap();
             out.push(self.release(h, now))
@@ -322,7 +453,7 @@ impl Engine {
                             key,
                             Hold {
                                 obs: o.with_wire(line),
-                                deadline: now + self.cfg.local_call_hold_seconds,
+                                deadline: o.at + self.cfg.local_call_hold_seconds,
                                 reset: false,
                             },
                         );
@@ -340,6 +471,14 @@ impl Engine {
             }
         }
         d.proposal = d.hz;
+        if self
+            .admission
+            .as_ref()
+            .is_some_and(|f| !f(o, line, &d.call, d.hz))
+        {
+            self.inc("filtered_outputs");
+            return d.stop("filtered", false);
+        }
         let ep = (o.band, d.call.clone());
         let mut id = (o.band, o.mode.clone(), d.call.clone());
         if self.repeats.get(&id).is_none() {
@@ -359,7 +498,7 @@ impl Engine {
         if let Some(p) = self.repeats.get(&id) {
             d.anchor = Some(p.hz);
             let moved = (d.hz - p.hz).abs() > self.cfg.move_tolerance_hz;
-            let budget = p.changes >= self.cfg.max_changes;
+            let budget = self.trust_quality.is_none() && p.changes >= self.cfg.max_changes;
             if !moved || budget || p.stamp.is_none() || o.stamp < p.stamp {
                 d.repeat = true;
                 self.inc("suppressed_repeats");
@@ -372,41 +511,46 @@ impl Engine {
                     false,
                 );
             }
-            let key = (o.band, o.mode.clone(), d.call.clone());
-            let votes: Vec<_> = self
-                .votes
-                .group(&Index::Id(key.clone()))
-                .filter(|x| x.0 > p.generation)
-                .map(|x| x.1.clone())
-                .collect();
-            let groups = self.groups(&votes, None, Some(p), now);
-            let g = self.choose(&groups);
-            if groups.is_empty() {
-                let k = (
-                    key.clone(),
-                    (d.hz / self.cfg.corroboration_tolerance_hz).round_ties_even() as i64,
-                );
-                if self.pending.get(&k).is_none() {
-                    self.pending.put(k, o.clone(), o.at, [key]);
-                    self.inc("pending_moves")
+            if self.trust_quality.is_some() {
+                d.reason = "frequency-move"
+            } else {
+                let key = (o.band, o.mode.clone(), d.call.clone());
+                let votes: Vec<_> = self
+                    .votes
+                    .group(&Index::Id(key.clone()))
+                    .filter(|x| x.0 > p.generation)
+                    .map(|x| x.1.clone())
+                    .collect();
+                let groups = self.groups(&votes, None, Some(p), now);
+                let g = self.choose(&groups);
+                if groups.is_empty() {
+                    let k = (
+                        key.clone(),
+                        (d.hz / self.cfg.corroboration_tolerance_hz).round_ties_even() as i64,
+                    );
+                    if self.pending.get(&k).is_none() {
+                        self.pending.put(k, o.clone(), o.at, [key]);
+                        self.inc("pending_moves")
+                    }
+                    d.support = usize::from(o.mode != "UNKNOWN" && o.stamp.is_some());
+                    d.repeat = true;
+                    self.inc("suppressed_repeats");
+                    return d.stop("pending-corroboration", false);
                 }
-                d.support = usize::from(o.mode != "UNKNOWN" && o.stamp.is_some());
-                d.repeat = true;
-                self.inc("suppressed_repeats");
-                return d.stop("pending-corroboration", false);
+                d.reference = g.map_or("", |x| x.basis("raw"));
+                d.support = g.map_or(0, |x| x.members.len());
+                let Some(g) =
+                    g.filter(|x| (x.hz - d.hz).abs() <= self.cfg.corroboration_tolerance_hz)
+                else {
+                    self.inc("move_conflicts");
+                    d.repeat = true;
+                    self.inc("suppressed_repeats");
+                    return d.stop("corroboration-conflict", false);
+                };
+                d.hz = g.hz;
+                d.basis = g.basis("raw");
+                d.reason = "frequency-move"
             }
-            d.reference = g.map_or("", |x| x.basis("raw"));
-            d.support = g.map_or(0, |x| x.members.len());
-            let Some(g) = g.filter(|x| (x.hz - d.hz).abs() <= self.cfg.corroboration_tolerance_hz)
-            else {
-                self.inc("move_conflicts");
-                d.repeat = true;
-                self.inc("suppressed_repeats");
-                return d.stop("corroboration-conflict", false);
-            };
-            d.hz = g.hz;
-            d.basis = g.basis("raw");
-            d.reason = "frequency-move"
         }
         if o.skimmer && d.call == o.call {
             if let Some(reason) = self.contest(o, &mut d, now, before) {
@@ -417,6 +561,11 @@ impl Engine {
             for k in self.conflicts.keys(&ep) {
                 self.conflicts.remove(&k);
             }
+        }
+        if self.trust_quality.is_some() && d.reason == "frequency-move" {
+            self.repeats.remove(&id);
+            self.inc("frequency_change_updates");
+            self.inc("confirmed_moves");
         }
         if let Some(p) = self.repeats.get_mut(&id) {
             p.hz = d.hz;
@@ -441,7 +590,9 @@ impl Engine {
                 now,
                 [ep],
             );
-            d.reason = "new-or-window-expired"
+            if d.reason.is_empty() {
+                d.reason = "new-or-window-expired"
+            }
         }
         self.inc("delivered_spots");
         d.output = Some(o.render_wire(line, d.hz, &d.call));

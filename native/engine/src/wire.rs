@@ -29,6 +29,9 @@ static CONF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r" ([?SPVCB]) [0-2][0-9][0-5][0-9]Z$").unwrap());
 #[derive(Debug, Clone)]
 pub struct Spot {
+    pub sequence: u64,
+    pub quality: u8,
+    pub split: bool,
     pub raw: Vec<u8>,
     pub origin: S,
     pub base: S,
@@ -43,8 +46,8 @@ pub struct Spot {
     pub at: f64,
     pub role: Role,
     pub source: S,
-    freq: Range<usize>,
-    name: Range<usize>,
+    pub freq: Range<usize>,
+    pub name: Range<usize>,
 }
 pub(super) fn evidence(line: &[u8], source: &str, role: Role, at: f64) -> Option<Spot> {
     let h = HEADER.captures(line)?;
@@ -110,7 +113,28 @@ pub(super) fn evidence(line: &[u8], source: &str, role: Role, at: f64) -> Option
             t
         })
     });
-    let confidence = if role == Role::Gc && line.len() >= 65 && h.get(4)?.start() == 39 {
+    static SHORT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r" [A-Ra-r]{2}[0-9]{2}(?:[A-Xa-x]{2})? [?SPVCB] [0-2][0-9][0-5][0-9]Z$").unwrap()
+    });
+    static QUALITY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?-u)(?:^|\s)Q:(\d{1,3})([*+]*)(?:\s|$)").unwrap());
+    let q = if role == Role::Cluster {
+        QUALITY.captures(tail)
+    } else {
+        None
+    };
+    let quality = q.as_ref().map_or(0, |c| {
+        std::str::from_utf8(&c[1])
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+            .min(99) as u8
+    });
+    let split = q.is_some_and(|c| c[2].contains(&b'*'));
+    let confidence = if role == Role::Gc
+        && (line.len() >= 65 || SHORT.is_match(line))
+        && h.get(4)?.start() == 39
+    {
         CONF.captures(line).map(|c| c[1][0])
     } else {
         None
@@ -118,6 +142,9 @@ pub(super) fn evidence(line: &[u8], source: &str, role: Role, at: f64) -> Option
     let skimmer = mode == "CW"
         && (matches!(role, Role::Local | Role::Rbn) || orig.ends_with("-#") || report.is_some());
     Some(Spot {
+        sequence: 0,
+        quality,
+        split,
         raw: vec![],
         origin,
         base,

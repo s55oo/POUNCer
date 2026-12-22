@@ -1,0 +1,96 @@
+"""Backend selection and adaptation of the Rust engine to the UI thread."""
+from collections import Counter
+import json
+import math
+import os
+import time
+from types import SimpleNamespace
+
+from .spot_processing import SpotProcessor as PythonProcessor
+
+backend = os.environ.get("POUNCER_ENGINE", "auto").lower()
+if backend not in ("auto", "python", "rust"):
+    raise ValueError("POUNCER_ENGINE must be auto, python or rust")
+_pouncer = None
+if backend != "python":
+    try:
+        from . import _pouncer as extension
+        _pouncer = extension
+    except ImportError:
+        if backend == "rust":
+            raise
+
+
+class NativeProcessor:
+    def __init__(self, config=None, clock=time.time):
+        self.config = PythonProcessor(config, clock=clock).config
+        self.clock = clock
+        settings = self.config.copy()
+        settings.pop("trust_quality")
+        self.core = _pouncer.Processor(json.dumps(settings))
+        self.admission = self.last_evaluation = self.last_observation = None
+
+    def process(self, source_id, role, line, history=False, admit=True,
+                received_at=None, replay=False):
+        if received_at is not None and not math.isfinite(received_at):
+            raise ValueError("received_at must be finite")
+        self.last_observation, self.last_evaluation, outputs = self.core.receive(
+            source_id, role, line, self.clock(), history, admit, replay,
+            self.config["trust_quality"], received_at, self.admission)
+        return outputs
+
+    def confirmed_cw(self, call, band, frequency_hz):
+        return self.core.confirmed(call, band, frequency_hz, self.clock(), self.config["trust_quality"])
+
+    def confirm_waiting_cw(self, waiting, confirmer):
+        result = self.core.confirm(waiting, confirmer, self.clock(),
+                                   self.config["trust_quality"], self.admission)
+        if result is None:
+            return []
+        _, self.last_evaluation, outputs = result
+        return outputs
+
+    def drain_local_holds(self, force=False, keys=None, through=None):
+        events = []
+        for obs, evaluation, outputs in self.core.drain(
+                self.clock(), force, self.config["trust_quality"],
+                None if keys is None else list(keys), through, self.admission):
+            self.last_evaluation = evaluation
+            events.append(dict(source=obs.source, input=obs.raw, observation=obs,
+                               evaluation=evaluation, outputs=outputs,
+                               delta={"stale_spots": int(evaluation["reason"] == "local-call-stale")}))
+        return events
+
+    @property
+    def local_call_holds(self):
+        holds = {}
+        for key, obs, deadline, reset in self.core.holds():
+            if self.last_observation and self.last_observation.sequence == obs.sequence:
+                obs = self.last_observation
+            holds[key] = SimpleNamespace(observation=obs, deadline=deadline, force_original=reset)
+        return holds
+
+    def reset_source(self, source_id):
+        self.core.reset(source_id, self.clock())
+
+    def snapshot(self):
+        return self.core.snapshot(self.clock())
+
+    def alignment_snapshot(self, source_ids=None):
+        return [r for r in json.loads(self.core.align(self.clock()))
+                if source_ids is None or r["source"] in source_ids]
+
+    @property
+    def counts(self):
+        return Counter(self.snapshot())
+
+    @property
+    def repeats(self):
+        return set(self.core.repeats())
+
+    @property
+    def measurements(self):
+        return range(self.core.measurements())
+
+
+SpotProcessor = NativeProcessor if _pouncer else PythonProcessor

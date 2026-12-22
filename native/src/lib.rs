@@ -1,0 +1,261 @@
+use pyo3::{
+    exceptions::PyValueError,
+    prelude::*,
+    types::{PyBytes, PyDict},
+};
+use spot_engine::*;
+use std::sync::{Arc, Mutex};
+
+#[pyclass(frozen)]
+struct Record(Obs);
+#[pymethods]
+impl Record {
+    #[getter]
+    fn spot(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+    #[getter]
+    fn sequence(&self) -> u64 {
+        self.0.sequence
+    }
+    #[getter]
+    fn source(&self) -> &str {
+        &self.0.source
+    }
+    #[getter]
+    fn role(&self) -> &str {
+        match self.0.role {
+            Role::Local => "local",
+            Role::Rbn => "rbn",
+            Role::Gc => "gocluster",
+            Role::Cluster => "cluster",
+        }
+    }
+    #[getter]
+    fn at(&self) -> f64 {
+        self.0.at
+    }
+    #[getter]
+    fn raw<'p>(&self, py: Python<'p>) -> Bound<'p, PyBytes> {
+        PyBytes::new(py, &self.0.raw)
+    }
+    #[getter]
+    fn receiver_base(&self) -> &str {
+        &self.0.base
+    }
+    #[getter]
+    fn origin(&self) -> &str {
+        &self.0.origin
+    }
+    #[getter]
+    fn call(&self) -> &str {
+        &self.0.call
+    }
+    #[getter]
+    fn mode(&self) -> &str {
+        &self.0.mode
+    }
+    #[getter]
+    fn frequency_hz(&self) -> f64 {
+        self.0.hz
+    }
+    #[getter]
+    fn observed_at(&self) -> Option<i64> {
+        self.0.stamp
+    }
+    #[getter]
+    fn band(&self) -> &str {
+        BANDS[self.0.band as usize].2
+    }
+}
+type ResultRow<'p> = (
+    Option<Record>,
+    Option<Bound<'p, PyDict>>,
+    Vec<Bound<'p, PyBytes>>,
+);
+fn row(py: Python<'_>, o: Option<Obs>, d: Decision) -> PyResult<ResultRow<'_>> {
+    let out = d.output.map(|b| PyBytes::new(py, &b)).into_iter().collect();
+    let rec = o.map(Record);
+    if d.reason.is_empty() || d.reason == "pass" {
+        return Ok((rec, None, out));
+    }
+    let v = PyDict::new(py);
+    v.set_item("call", d.call.as_str())?;
+    v.set_item("frequency_hz", d.hz)?;
+    v.set_item("frequency_basis", d.basis)?;
+    v.set_item("held", d.held)?;
+    v.set_item("reason", d.reason)?;
+    if let Some(r) = &rec {
+        v.set_item("receiver", r.origin())?;
+        let pending = d.reason.starts_with("pending-local-call");
+        if !pending {
+            v.set_item("required", d.required)?;
+            v.set_item("support", d.support)?;
+            v.set_item("candidate_hz", d.proposal)?;
+            v.set_item("anchor_hz", d.anchor)?;
+            v.set_item(
+                "reference_basis",
+                (!d.reference.is_empty()).then_some(d.reference),
+            )?;
+        }
+        if r.0.role == Role::Local {
+            v.set_item(
+                "call_candidate",
+                (!d.candidate.is_empty()).then_some(d.candidate.as_str()),
+            )?;
+            v.set_item("call_support", d.call_support)?;
+            v.set_item("call_required", 2)?;
+            if !pending {
+                v.set_item("call_reason", d.call_reason)?;
+            }
+        }
+        if !d.occupant.is_empty() {
+            v.set_item("occupant", d.occupant.as_str())?;
+            v.set_item("occupant_support", d.occupant_support)?;
+        }
+    }
+    Ok((rec, Some(v), out))
+}
+#[pyclass(unsendable)]
+struct Processor(Engine);
+impl Processor {
+    fn run<T>(
+        &mut self,
+        trust: f64,
+        callback: Option<Py<PyAny>>,
+        f: impl FnOnce(&mut Engine) -> T,
+    ) -> PyResult<T> {
+        self.0.trust_quality = Some(trust);
+        let errors = Arc::new(Mutex::new(None));
+        if let Some(cb) = callback {
+            let slot = errors.clone();
+            self.0.admission = Some(Box::new(move |spot, line, call, hz| {
+                let mut obs = spot.clone();
+                obs.raw = line.to_vec();
+                Python::attach(|py| {
+                    match cb
+                        .call1(py, (Record(Arc::new(obs)), call, hz))
+                        .and_then(|v| v.is_truthy(py))
+                    {
+                        Ok(x) => x,
+                        Err(e) => {
+                            *slot.lock().unwrap() = Some(e);
+                            false
+                        }
+                    }
+                })
+            }));
+        }
+        let result = f(&mut self.0);
+        self.0.admission = None;
+        let error = errors.lock().unwrap().take();
+        error.map_or(Ok(result), Err)
+    }
+}
+#[pymethods]
+impl Processor {
+    #[new]
+    fn new(config: &str) -> PyResult<Self> {
+        let cfg =
+            serde_json::from_str(config).map_err(|e| PyValueError::new_err(format!("{e}")))?;
+        Ok(Self(Engine::new(cfg).map_err(PyValueError::new_err)?))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn receive<'p>(
+        &mut self,
+        py: Python<'p>,
+        source: &str,
+        role: &str,
+        line: &[u8],
+        now: f64,
+        history: bool,
+        admit: bool,
+        replay: bool,
+        trust: f64,
+        received_at: Option<f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<ResultRow<'p>> {
+        let role = match role {
+            "local" => Role::Local,
+            "rbn" => Role::Rbn,
+            "cluster" => Role::Cluster,
+            "gocluster" => Role::Gc,
+            _ => return Err(PyValueError::new_err("unknown source role")),
+        };
+        let d = self.run(trust, callback, |e| {
+            e.receive(
+                source,
+                role,
+                line,
+                now,
+                history,
+                Options {
+                    admit,
+                    replay,
+                    received_at,
+                },
+            )
+        })?;
+        row(py, self.0.observation.clone(), d)
+    }
+    fn drain<'p>(
+        &mut self,
+        py: Python<'p>,
+        now: f64,
+        force: bool,
+        trust: f64,
+        keys: Option<Vec<HoldKey>>,
+        through: Option<f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<Vec<ResultRow<'p>>> {
+        self.run(trust, callback, |e| {
+            e.drain_matching(now, force, keys.as_deref(), through)
+        })?
+        .into_iter()
+        .map(|(o, d)| row(py, Some(o), d))
+        .collect()
+    }
+    fn confirm<'p>(
+        &mut self,
+        py: Python<'p>,
+        w: &Record,
+        c: &Record,
+        now: f64,
+        trust: f64,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<Option<ResultRow<'p>>> {
+        self.run(trust, callback, |e| e.confirm(&w.0, &c.0, now))?
+            .map(|d| row(py, Some(w.0.clone()), d))
+            .transpose()
+    }
+    fn confirmed(&mut self, call: &str, band: &str, hz: f64, now: f64, trust: f64) -> bool {
+        self.0.trust_quality = Some(trust);
+        self.0.confirmed_cw(call, band, hz, now)
+    }
+    fn reset(&mut self, source: &str, t: f64) {
+        self.0.reset(source, t)
+    }
+    fn holds(&self) -> Vec<(HoldKey, Record, f64, bool)> {
+        self.0
+            .holds()
+            .map(|(k, o, d, r)| (k, Record(o), d, r))
+            .collect()
+    }
+    fn repeats(&self) -> Vec<(String, String, String)> {
+        self.0.repeat_keys()
+    }
+    fn measurements(&self) -> usize {
+        self.0.measurement_count()
+    }
+    fn snapshot(&mut self, t: f64) -> std::collections::HashMap<&'static str, usize> {
+        self.0.snapshot(t)
+    }
+    fn align(&mut self, t: f64) -> PyResult<String> {
+        serde_json::to_string(&self.0.all_alignments(t))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+}
+#[pymodule]
+fn _pouncer(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Processor>()
+}
