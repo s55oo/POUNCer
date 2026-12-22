@@ -179,7 +179,7 @@ def run(folder, logs, session):
     summary["all"] = coverage(base, trial, all_calls)
     summary["totals"] = [sum(idx.bands.values()) for idx in (base, trial)]
     flags = list(records(folder/"trial.holds.csv"))
-    if len(flags) != meta[1]["reasons"].get("trial-alias", 0):
+    if len(flags) != meta[1]["reasons"].get("cw-alias", meta[1]["reasons"].get("trial-alias", 0)):
         raise ValueError("Incomplete trial hold trace")
     summary["hold_evidence"] = dict(Counter(
         ("submitted" if r["call"] in submitted else "unlisted") + "_vs_" +

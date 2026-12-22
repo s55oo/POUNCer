@@ -296,12 +296,6 @@ impl Processor {
             .map(|(k, o, d, r)| (k, Record(o), d, r))
             .collect()
     }
-    fn enable_continuity_trial(&mut self, calls: Vec<String>) {
-        self.0.continuity_trial = Some(calls.into_iter().collect());
-    }
-    fn enable_alias_trial(&mut self) {
-        self.0.trial_alias_guard = true;
-    }
     fn clear_repeats(&mut self) {
         self.0.clear_repeats()
     }
@@ -327,7 +321,7 @@ impl Processor {
 }
 #[pymodule]
 fn _pouncer(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("API_VERSION", 2)?;
+    m.add("API_VERSION", 3)?;
     m.add_class::<display::Evidence>()?;
     m.add_function(wrap_pyfunction!(display::score, m)?)?;
     m.add_function(wrap_pyfunction!(display::rank, m)?)?;

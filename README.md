@@ -930,6 +930,13 @@ the cluster server (port 10000):
   shows the competing call and the number of receivers needed. The settings
   are `cw_conflict_seconds`, `cw_conflict_hz` and `cw_max_entries` (32,768
   entries per CW evidence store).
+- **Similar CW calls on a busy frequency.** In Contest CW, a call one
+  character away from a strong runner may need more receivers than the
+  usual thresholds above. Recent reports carry more weight. A call heard
+  within 250 Hz on the same band in two earlier UTC minutes, 90–420 seconds
+  ago, can pass the usual checks without the extra hold. A move of more than
+  500 Hz breaks continuity. This check never rewrites the call or consults
+  SH6 logs. The console reports an extra hold as `cw-alias`.
 - **CW on clear frequencies and moves.** Receiver-aware collection applies
   the contest filter by default. Two skimmers within 300 Hz and 120 seconds, or trusted
   DXSpider / GoCluster confirmation, qualify a discovery. One skimmer can

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from .spot_processing import SpotProcessor as PythonProcessor
 
 # Bump together with native/src/lib.rs for incompatible binding changes.
-_API_VERSION = 2
+_API_VERSION = 3
 backend = os.environ.get("POUNCER_ENGINE", "auto").lower()
 if backend not in ("auto", "python", "rust"):
     raise ValueError("POUNCER_ENGINE must be auto, python or rust")

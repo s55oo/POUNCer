@@ -1,10 +1,23 @@
 # CW continuity replay, 22 December 2026
 
-**Keep the desktop default for now.** The revised experiment restored the
-S53M spot at 17:57:37 on November 29. Both versions preserved all previously
-matched contacts and DX Spider reports. The tradeoff was a substantial
-increase in suspicious matches compared with the stricter one-edit trial.
-No experiment has changed production behavior.
+**Decision after independent validation.** Contest CW now uses the revised
+continuity rule on both Rust and Python. Only live evidence counts. The
+existing `[cluster] contest_cw = false` setting also disables the extra hold.
+Other SH6 features are unchanged.
+
+The independent ARRL DX CW, WAE CW and LZ DX windows covered 9,383,494 RBN
+reports and 3,844 S53M QSOs after removing WAE QTC rows. All three policies
+matched the same 1,114 non-run QSOs, 308 non-run multipliers, 2,093 run QSOs
+and 12,709 CW DX Spider reports. The SH6 variant added six outputs versus
+live continuity. Two examples were S54A and LY5A while the competing S53A
+and LY5R logged contacts at the same times and frequencies. This supports
+leaving historical calls out of admission. It does not establish the identity
+of every signal.
+
+## Earlier experiments
+
+In the following tables “Desktop” means the pre-continuity baseline and
+“Revised” is the policy now used by the desktop.
 
 ## CQWW CW, 15,780,787 reports
 
@@ -67,11 +80,11 @@ proxies, not confirmed errors. Both weekends informed development and should
 be treated as regression data. A further independent contest is needed to
 assess generalization.
 
-## Policy under test
+## Policy
 
-The engine first applies the same checks as ordinary Contest CW. The experiment
-only changes the extra hold for a one-edit rival. It never substitutes a call,
-bypasses the original confirmation requirement or changes desktop defaults.
+The engine first applies the same checks as ordinary Contest CW. The extra
+hold applies only to a one-edit rival. It never substitutes a call or
+bypasses the original confirmation requirement.
 
 - Count the freshest report per receiver base in each coherent rival frequency
   group. A group must include at least ten bases, at least three heard within
@@ -84,7 +97,7 @@ bypasses the original confirmation requirement or changes desktop defaults.
   earlier UTC minutes, 90–420 seconds ago, within 250 Hz of the candidate.
   An intervening move beyond 500 Hz breaks continuity. This uses retained
   observations, so a recurring decode error can also look continuous.
-- The second arm accepts one such earlier minute for a call seen in the
+- The retired SH6 arm accepted one such earlier minute for a call seen in the
   archived 2020–25 SH6 CW or mixed logs. The 256 shards supplied 50,665
   distinct calls. History alone cannot qualify a station. No 2026 records,
   received-log list or operator QSOs were used for selection.
@@ -113,6 +126,13 @@ calls worked by S53M in CW before 2026. A prior contact supports identity
 only. It cannot confirm operation at a specific contest time or frequency.
 
 ## Reproduction
+
+For the active rule, run `tools/contest_replay.py` with the archive paths,
+time window and output path. Contest CW is the default. The adjacent
+`.holds.csv` lists extra holds. The `--standard` flag disables Contest CW.
+
+The following historical comparison commands require commit `21d1688`
+and a native extension built at that revision.
 
 Use the inputs and commands in [9A](9A-REPLAY.md) and [CQWW](CQWW-VALIDATION.md).
 Keep separate output folders. For both contests replace the original

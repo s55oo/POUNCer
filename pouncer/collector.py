@@ -284,7 +284,7 @@ class Collector:
         selected = [self._convert(spot, output) for output in outputs]
         obs = self.engine.last_observation
         if obs is not None and not replay:
-            if evaluation.get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation', 'trial-alias'):
+            if evaluation.get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation', 'cw-alias'):
                 self._wait_for_cw(obs, spot)
             elif not receiver_wanted:
                 released.extend(self._confirm_waiting_cw(app, obs))
@@ -340,7 +340,7 @@ class Collector:
                 continue
             if not event['delta'].get('stale_spots'):
                 self._note_observation(app, template, event['evaluation'])
-            if event['evaluation'].get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation', 'trial-alias'):
+            if event['evaluation'].get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation', 'cw-alias'):
                 self._wait_for_cw(event['observation'], template)
             for output in event['outputs']:
                 selected.append(self._convert(template, output, event['evaluation']))

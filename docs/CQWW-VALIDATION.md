@@ -1,5 +1,8 @@
 # CQWW CW 2026 validation
 
+> Historical comparison at `21d1688`. Use that revision for the trial commands
+> below. [Live CW continuity](CW-CONTINUITY.md) is now the Contest CW default.
+
 **Keep the additional one-edit rule experimental.** It preserved coverage of
 announced operations and logged contacts. It also delayed a verified runner
 and lost four DX Spider matches. The 118 calls removed entirely were absent

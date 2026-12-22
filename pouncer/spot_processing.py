@@ -825,6 +825,49 @@ class SpotProcessor:
                 owner = True
         return owner, len(channels) >= 4 and not returned
 
+    def _cw_established(self, obs, frequency, before):
+        """Two earlier wire minutes on this band, after the last move."""
+        spot = obs.spot
+        points = []
+        last_move = -float('inf')
+        for key in self.cw_history.keys_for('call', (spot.band, spot.call)):
+            arrival = self.cw_history[key]
+            stamp, hz = key[3:5]
+            if ((before is not None and arrival >= before) or arrival > obs.at
+                    or stamp > spot.observed_at):
+                continue
+            if abs(hz - frequency) > 500:
+                last_move = max(last_move, arrival)
+            elif (stamp < spot.observed_at and 90 <= obs.at - arrival <= 420
+                  and abs(hz - frequency) <= 250):
+                points.append((stamp, arrival))
+        return len({stamp for stamp, arrival in points if arrival > last_move}) >= 2
+
+    def _cw_rival_weight(self, spot, occupant, frequency, now, before):
+        """Score each receiver once per coherent window, in quarter votes."""
+        tolerance = self.config['cw_conflict_hz']
+        reports = []
+        for other in self.cw_reports.values_for('identity', (occupant, spot.band, spot.mode)):
+            ref = other.spot
+            if ((before is not None and other.at >= before) or not self._fresh_cw(other, now)
+                    or abs(ref.frequency_hz - frequency) > tolerance):
+                continue
+            age = self._cw_age(other, now)
+            reports.append((ref.frequency_hz, ref.receiver_base, 4 if age < 60 else 2 if age < 120 else 1))
+        reports.sort()
+        best = 0
+        for i, (low, _, _) in enumerate(reports):
+            if i and reports[i - 1][0] == low:
+                continue
+            bases = {}
+            for hz, base, weight in reports[i:]:
+                if hz - low > tolerance:
+                    break
+                bases[base] = max(weight, bases.get(base, 0))
+            if len(bases) >= 10 and sum(w == 4 for w in bases.values()) >= 3:
+                best = max(best, sum(bases.values()))
+        return best
+
     def _cw_hold(self, obs, frequency, now, before):
         """Judge a new CW discovery or move after ordinary repeat suppression."""
         spot = obs.spot
@@ -876,6 +919,19 @@ class SpotProcessor:
                                             support=len(votes), required=need)
                 self.counts['cw_conflicts_held'] += 1
                 return 'cw-conflict-unconfirmed'
+            if (contest and need >= 3 and count >= 10 and len(votes) * 3 <= count
+                    and _edit_one(spot.call, occupant)):
+                weight = self._cw_rival_weight(spot, occupant, frequency, now, before)
+                if weight < 12 * len(votes):
+                    self.counts['cw_freshness_release'] += 1
+                elif self._cw_established(obs, frequency, before):
+                    self.counts['cw_continuity_release'] += 1
+                else:
+                    self.last_evaluation.update(occupant=occupant, occupant_support=count,
+                                                support=len(votes), required=weight // 12 + 1)
+                    self.counts['cw_alias_held'] += 1
+                    return 'cw-alias'
+
 
         if contest:
             owner, hopping = self._cw_activity(obs, before) if can_confirm else (False, False)

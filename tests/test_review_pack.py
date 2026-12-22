@@ -29,7 +29,7 @@ print("rust" if SpotProcessor is NativeProcessor else "python")
         )
 
     def test_incompatible(self):
-        for version in (None, -1, 1):
+        for version in (None, -1, 1, 2):
             with self.subTest(version=version):
                 auto = self.select("auto", version)
                 self.assertEqual(auto.returncode, 0, auto.stderr)
@@ -40,12 +40,12 @@ print("rust" if SpotProcessor is NativeProcessor else "python")
 
     def test_partial_binding(self):
         for name in ("Processor", "Evidence", "rank", "score"):
-            self.assertEqual(self.select("auto", 2, name).stdout.strip(), "python")
-            self.assertIn("tools/build_native.py", self.select("rust", 2, name).stderr)
+            self.assertEqual(self.select("auto", 3, name).stdout.strip(), "python")
+            self.assertIn("tools/build_native.py", self.select("rust", 3, name).stderr)
 
     def test_compatible(self):
         for backend in ("auto", "rust", "python"):
             with self.subTest(backend=backend):
-                result = self.select(backend, 2)
+                result = self.select(backend, 3)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), "python" if backend == "python" else "rust")

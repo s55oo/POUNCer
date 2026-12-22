@@ -114,7 +114,7 @@ impl Engine {
     }
     // Used only after ordinary admission has succeeded. Repeated sightings
     // must span minutes. A distant intervening report breaks continuity.
-    fn established(&self, o: &Spot, hz: f64, before: f64, historical: bool) -> bool {
+    fn established(&self, o: &Spot, hz: f64, before: f64) -> bool {
         let Some(stamp) = o.stamp else { return false };
         let mut minutes = HashSet::new();
         let mut last_move = f64::NEG_INFINITY;
@@ -136,7 +136,7 @@ impl Engine {
                 minutes.insert(p.stamp);
             }
         }
-        minutes.len() >= 2 || historical && !minutes.is_empty()
+        minutes.len() >= 2
     }
 
     // Score each coherent frequency window independently. For a mirrored
@@ -271,34 +271,25 @@ impl Engine {
         // A live, very strong near-spelling may produce a systematic
         // decoder error across more than the usual 3-5 receivers. Wait for
         // stronger evidence, never rewrite the call. A quiet run yields.
-        if (self.trial_alias_guard || self.continuity_trial.is_some())
-            && contest
+        if contest
             && !trusted
             && best.0 >= 3
             && best.1 >= 10
             && votes.len() * 3 <= best.1
             && process::edit_one(&o.call, &d.occupant)
         {
-            let required = if let Some(calls) = &self.continuity_trial {
-                let weight = self.rival_weight(o, d, now, before);
-                if weight < 12 * votes.len() {
-                    self.inc("trial_freshness_release");
-                    0
-                } else if self.established(o, d.hz, before, calls.contains(o.call.as_str())) {
-                    self.inc("trial_continuity_release");
-                    0
-                } else {
-                    weight / 12 + 1
-                }
+            let weight = self.rival_weight(o, d, now, before);
+            if weight < 12 * votes.len() {
+                self.inc("cw_freshness_release");
+            } else if self.established(o, d.hz, before) {
+                self.inc("cw_continuity_release");
             } else {
-                best.1 / 3 + 1
-            };
-            if required > votes.len() {
+                let required = weight / 12 + 1;
                 d.support = votes.len();
                 d.required = required;
                 d.occupant_support = best.1;
-                self.inc("trial_alias_held");
-                return Some("trial-alias");
+                self.inc("cw_alias_held");
+                return Some("cw-alias");
             }
         }
         d.occupant.clear();

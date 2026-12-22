@@ -133,22 +133,21 @@ fn delayed_wire_activity_cannot_wake_a_runner() {
 }
 
 #[test]
-fn alias_trial_requires_active_one_edit_rival_and_yields_to_new_support() {
-    for trial in [false, true] {
+fn contest_requires_active_one_edit_rival_and_yields_to_new_support() {
+    for contest in [false, true] {
         let mut engine = Engine::new(Config {
-            contest_cw: true,
+            contest_cw: contest,
             ..Default::default()
         })
         .unwrap();
-        engine.trial_alias_guard = trial;
         run(&mut engine, 0, "RZ9L", 12, "7019.5");
         for rx in ["K1A", "K2B"] {
             assert!(spot(&mut engine, 10, rx, "RZ9LR", "7019.5").held);
         }
         let d = spot(&mut engine, 10, "K3C", "RZ9LR", "7019.5");
-        assert_eq!(d.held, trial);
-        if trial {
-            assert_eq!(d.reason, "trial-alias");
+        assert_eq!(d.held, contest);
+        if contest {
+            assert_eq!(d.reason, "cw-alias");
             assert_eq!((d.required, d.support), (5, 3));
             assert!(spot(&mut engine, 11, "K4D", "RZ9LR", "7019.5").held);
             assert!(spot(&mut engine, 12, "K5E", "RZ9LR", "7019.5")
@@ -159,13 +158,12 @@ fn alias_trial_requires_active_one_edit_rival_and_yields_to_new_support() {
 }
 
 #[test]
-fn alias_trial_respects_quiet_runner() {
+fn continuity_respects_quiet_runner() {
     let mut engine = Engine::new(Config {
         contest_cw: true,
         ..Default::default()
     })
     .unwrap();
-    engine.trial_alias_guard = true;
     run(&mut engine, 0, "S53M", 14, "14012");
     spot(&mut engine, 70, "K1A", "S53R", "14012");
     assert!(spot(&mut engine, 71, "K2B", "S53R", "14012")
@@ -173,14 +171,13 @@ fn alias_trial_respects_quiet_runner() {
         .is_some());
 }
 
-fn continuity(known: &[&str]) -> Engine {
+fn continuity() -> Engine {
     let mut e = Engine::new(Config {
         contest_cw: true,
         ..Default::default()
     })
     .unwrap();
     e.trust_quality = Some(3.);
-    e.continuity_trial = Some(known.iter().map(|s| s.to_string()).collect());
     e
 }
 
@@ -194,14 +191,14 @@ fn challenge(e: &mut Engine, t: i64, call: &str, f: &str) -> Decision {
 #[test]
 fn continuity_needs_recent_independent_rival_bases() {
     for count in [1, 2, 3] {
-        let mut e = continuity(&[]);
+        let mut e = continuity();
         run(&mut e, 0, "PJ2T", 15 - count, "14019.5");
         for i in 0..count {
             spot(&mut e, 65, &format!("F{i}A"), "PJ2T", "14019.5");
         }
         let d = challenge(&mut e, 70, "PJ4T", "14019.6");
         if count == 3 {
-            assert_eq!(d.reason, "trial-alias");
+            assert_eq!(d.reason, "cw-alias");
             assert_eq!(d.required, 4);
         } else {
             assert!(d.output.is_some());
@@ -211,7 +208,7 @@ fn continuity_needs_recent_independent_rival_bases() {
 
 #[test]
 fn continuity_reduces_the_weight_of_old_reports() {
-    let mut e = continuity(&[]);
+    let mut e = continuity();
     run(&mut e, 0, "PJ2T", 12, "14019.5");
     for i in 0..3 {
         spot(&mut e, 125, &format!("F{i}A"), "PJ2T", "14019.5");
@@ -221,25 +218,20 @@ fn continuity_reduces_the_weight_of_old_reports() {
 
 #[test]
 fn continuity_uses_only_same_band_and_resets_after_a_move() {
-    for (prior, known, expected) in [
-        (vec![], true, false),
-        (vec!["7013.3"], false, false),
-        (vec!["7013.3"], true, true),
-        (vec!["7013.4"], true, false),
-        (vec!["14013.1"], true, false),
-        (vec!["7013.3", "7013.2"], false, true),
-        (vec!["7013.3", "7014.2"], true, false),
+    for (prior, expected) in [
+        (vec![], false),
+        (vec!["7013.3"], false),
+        (vec!["7013.4", "7013.3"], false),
+        (vec!["14013.1", "7013.3"], false),
+        (vec!["7013.3", "7013.2"], true),
+        (vec!["7013.3", "7013.2", "7014.2"], false),
     ] {
-        let mut e = if known {
-            continuity(&["S53M"])
-        } else {
-            continuity(&[])
-        };
+        let mut e = continuity();
         for (i, f) in prior.iter().enumerate() {
             spot(&mut e, i as i64 * 60, "Z1Z", "S53M", f);
         }
         run(&mut e, 270, "S53X", 12, "7013.1");
         let d = challenge(&mut e, 280, "S53M", "7013.1");
-        assert_eq!(d.output.is_some(), expected, "{prior:?} {known} {d:?}");
+        assert_eq!(d.output.is_some(), expected, "{prior:?} {d:?}");
     }
 }

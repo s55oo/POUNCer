@@ -1,5 +1,8 @@
 # 9A DX 2026 CW replay
 
+> Historical comparison at `21d1688`. Use that revision for the trial commands
+> below. [Live CW continuity](CW-CONTINUITY.md) is now the Contest CW default.
+
 **Recommendation** Keep Contest CW enabled and leave the additional one-edit rule
 in replay only. It cut the flagged case matches by 49% and preserved the individual
 SEARCH and DX Spider matches. It also removed 28 distinct calls entirely, including
