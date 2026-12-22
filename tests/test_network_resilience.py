@@ -89,7 +89,10 @@ class SlowClusterClientTests(unittest.TestCase):
         slow, unread = socket.socketpair()
         healthy, reader = socket.socketpair()
         self.fill(slow)
-        a, b = _Client(slow, ('slow', 1)), _Client(healthy, ('healthy', 2))
+        # On macOS a blocked send may wait for its whole socket timeout
+        # after shutdown. Leave scheduling headroom before the 1 s join.
+        with patch('pouncer.clusterserver.CLIENT_IO_TIMEOUT_S', 0.5):
+            a, b = _Client(slow, ('slow', 1)), _Client(healthy, ('healthy', 2))
         a.call, b.call = 'SLOW', 'HEALTHY'
         server = ClusterServer()
         server._sock = object()  # no listener needed: exercise the real publish path
