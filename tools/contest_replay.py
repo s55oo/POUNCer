@@ -1,6 +1,7 @@
-"""Replay a pair of daily RBN archives through one POUNCer engine, in archive order."""
+"""Replay daily RBN archives through one POUNCer engine, in archive order."""
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import csv
 from datetime import datetime, timezone
 import hashlib
@@ -16,7 +17,7 @@ from pouncer.native import NativeProcessor, SpotProcessor
 BANDS = {b"160m", b"80m", b"40m", b"20m", b"15m", b"10m"}
 
 
-def reports(paths, start):
+def reports(paths, start, hours=24):
     for path in paths:
         with zipfile.ZipFile(path) as archive, archive.open(archive.namelist()[0]) as stream:
             next(stream)
@@ -29,24 +30,28 @@ def reports(paths, start):
                 if stamp != last:
                     last = stamp
                     t = int(datetime.fromisoformat(stamp.decode()).replace(tzinfo=timezone.utc).timestamp())
-                if start-300 <= t < start+86400:
+                if start-300 <= t < start+hours*3600:
                     wire = (b"DX de " + row[0] + b"-#: " + row[3] + b" " + row[5] +
                             b" CW " + row[9] + b" dB " + row[11] + b" WPM " + row[8] +
                             b" " + stamp[11:13] + stamp[14:16] + b"Z")
                     yield t, wire, row
 
 
-def replay(paths, start, output, contest=True, trial=False):
+def replay(paths, start, output, contest=True, trial=False, hours=24):
     engine = SpotProcessor({"contest_cw": contest}, clock=lambda: t)
     if trial:
         engine.core.enable_alias_trial()
     digest = hashlib.sha256()
     counts = Counter()
     begin = time.perf_counter()
-    with output.open("w", newline="") as dest:
+    with ExitStack() as stack:
+        dest = stack.enter_context(output.open("w", newline=""))
+        if trial:
+            holds = csv.writer(stack.enter_context(output.with_suffix(".holds.csv").open("w", newline="")))
+            holds.writerow(["utc", "call", "hz", "rival", "support", "rival_support", "required"])
         writer = csv.writer(dest)
         writer.writerow(["utc", "call", "input_hz", "output_hz", "receiver", "reason", "basis"])
-        for t, wire, row in reports(paths, start):
+        for t, wire, row in reports(paths, start, hours):
             out = engine.process("rbn", "rbn", wire)
             ev = engine.last_evaluation or {}
             digest.update(json.dumps([t, ev, [b.hex() for b in out]], sort_keys=True).encode()+b"\n")
@@ -54,6 +59,9 @@ def replay(paths, start, output, contest=True, trial=False):
                 continue
             reason = ev.get("reason", "unparsed")
             counts[reason] += 1
+            if trial and reason == "trial-alias":
+                holds.writerow([t, ev["call"], round(ev["frequency_hz"]), ev["occupant"],
+                                ev["support"], ev["occupant_support"], ev["required"]])
             if out:
                 selected = out[0].split()
                 writer.writerow([t, selected[4].decode(), round(float(row[3])*1000),
@@ -69,10 +77,14 @@ if __name__ == "__main__":
     parser.add_argument("archives", type=Path, nargs="+")
     parser.add_argument("--start", default="2026-12-19T14:00:00", help="UTC, ISO format")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--hours", type=int, default=24)
     parser.add_argument("--standard", action="store_true")
     parser.add_argument("--alias-trial", action="store_true", help="Rust-only experiment")
     args = parser.parse_args()
+    if args.hours <= 0:
+        parser.error("--hours must be positive")
     if args.alias_trial and (args.standard or SpotProcessor is not NativeProcessor):
         parser.error("--alias-trial requires Rust and contest mode")
-    start = datetime.fromisoformat(args.start).replace(tzinfo=timezone.utc).timestamp()
-    replay(args.archives, start, args.output, not args.standard, args.alias_trial)
+    dt = datetime.fromisoformat(args.start)
+    start = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+    replay(args.archives, start, args.output, not args.standard, args.alias_trial, args.hours)
