@@ -1,5 +1,16 @@
 # POUNCer — Changelog
 
+## v0.7.254 — 2026-12-22 — Rust spot processing and improved Contest CW
+
+- Windows and macOS builds include the Rust engine for spot selection,
+  confidence scoring and numeric ranking. Source installs retain a Python fallback.
+- Contest CW uses recent, independent receiver reports and same-band activity
+  to check similar calls near a strong runner. It does not use SH6 history.
+- Filter changes are processed in smaller batches. Queued spots are checked
+  against current filters before publication.
+- Confidence scores retain correction penalties as new reports arrive.
+  Stale reports no longer increase confidence.
+
 ## v0.7.253 — 2026-12-21 — Faster SH6 downloads and automatic database maintenance
 
 - **SH6 downloads** use gzip with automatic SQLite fallback. A full transfer
