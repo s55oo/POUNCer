@@ -194,6 +194,23 @@ impl Engine {
             self.inc("cw_conflicts_held");
             return Some("cw-conflict-unconfirmed");
         }
+        // A live, very strong near-spelling may produce a systematic
+        // decoder error across more than the usual 3-5 receivers. Wait for
+        // stronger evidence, never rewrite the call. A quiet run yields.
+        if self.trial_alias_guard
+            && contest
+            && !trusted
+            && best.0 >= 3
+            && best.1 >= 10
+            && votes.len() * 3 <= best.1
+            && process::edit_one(&o.call, &d.occupant)
+        {
+            d.support = votes.len();
+            d.required = best.1 / 3 + 1;
+            d.occupant_support = best.1;
+            self.inc("trial_alias_held");
+            return Some("trial-alias");
+        }
         d.occupant.clear();
         if contest {
             let (owner, hopping) = if fresh {

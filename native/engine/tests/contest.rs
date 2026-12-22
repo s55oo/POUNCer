@@ -131,3 +131,44 @@ fn delayed_wire_activity_cannot_wake_a_runner() {
     assert!(spot(&mut e, 125, "CT1EYQ", "S53R", "7030").held);
     assert!(spot(&mut e, 125, "G4ZFE", "S53R", "7030").output.is_some())
 }
+
+#[test]
+fn alias_trial_requires_active_one_edit_rival_and_yields_to_new_support() {
+    for trial in [false, true] {
+        let mut engine = Engine::new(Config {
+            contest_cw: true,
+            ..Default::default()
+        })
+        .unwrap();
+        engine.trial_alias_guard = trial;
+        run(&mut engine, 0, "RZ9L", 12, "7019.5");
+        for rx in ["K1A", "K2B"] {
+            assert!(spot(&mut engine, 10, rx, "RZ9LR", "7019.5").held);
+        }
+        let d = spot(&mut engine, 10, "K3C", "RZ9LR", "7019.5");
+        assert_eq!(d.held, trial);
+        if trial {
+            assert_eq!(d.reason, "trial-alias");
+            assert_eq!((d.required, d.support), (5, 3));
+            assert!(spot(&mut engine, 11, "K4D", "RZ9LR", "7019.5").held);
+            assert!(spot(&mut engine, 12, "K5E", "RZ9LR", "7019.5")
+                .output
+                .is_some());
+        }
+    }
+}
+
+#[test]
+fn alias_trial_respects_quiet_runner() {
+    let mut engine = Engine::new(Config {
+        contest_cw: true,
+        ..Default::default()
+    })
+    .unwrap();
+    engine.trial_alias_guard = true;
+    run(&mut engine, 0, "S53M", 14, "14012");
+    spot(&mut engine, 70, "K1A", "S53R", "14012");
+    assert!(spot(&mut engine, 71, "K2B", "S53R", "14012")
+        .output
+        .is_some());
+}

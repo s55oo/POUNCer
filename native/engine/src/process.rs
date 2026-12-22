@@ -1,5 +1,5 @@
 use super::*;
-fn edit_one(a: &str, b: &str) -> bool {
+pub(super) fn edit_one(a: &str, b: &str) -> bool {
     if a.len() > b.len() {
         return edit_one(b, a);
     }

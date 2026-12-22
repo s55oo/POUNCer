@@ -256,6 +256,9 @@ impl Processor {
             .map(|(k, o, d, r)| (k, Record(o), d, r))
             .collect()
     }
+    fn enable_alias_trial(&mut self) {
+        self.0.trial_alias_guard = true;
+    }
     fn clear_repeats(&mut self) {
         self.0.clear_repeats()
     }
