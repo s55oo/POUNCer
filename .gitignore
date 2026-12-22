@@ -11,3 +11,8 @@ cache/
 
 # local notes, not published
 notes/
+
+/.work/
+/target/
+*.so
+*.pyd

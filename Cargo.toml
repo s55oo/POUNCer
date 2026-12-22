@@ -1,0 +1,3 @@
+[workspace]
+members = ["native", "native/engine"]
+resolver = "2"
