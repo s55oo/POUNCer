@@ -429,6 +429,10 @@ class TkWindowMemoryTests(unittest.TestCase):
         from pouncer.app import PouncerApp
         cols = ("time", "freq", "call")
         tree = ttk.Treeview(self.root, columns=cols, show="headings")
+        # Match the app. Stretching every column lets Tk redistribute a
+        # rounding pixel after restoring the exact saved widths on macOS.
+        for col in cols:
+            tree.column(col, stretch=(col == "call"))
         tree.pack()
         f = types.SimpleNamespace(root=self.root, tree=tree, columns=cols, sort_col="time",
                                   sort_reverse=True, cfg=types.SimpleNamespace(run_history_dir=d),
