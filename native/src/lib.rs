@@ -201,6 +201,7 @@ impl Processor {
         })?;
         row(py, self.0.observation.clone(), d)
     }
+    #[allow(clippy::too_many_arguments)]
     fn drain<'p>(
         &mut self,
         py: Python<'p>,
@@ -245,6 +246,9 @@ impl Processor {
     }
     fn reset(&mut self, source: &str, t: f64) {
         self.0.reset(source, t)
+    }
+    fn hold(&self, key: HoldKey) -> Option<(Record, f64, bool)> {
+        self.0.hold(key).map(|(o, d, r)| (Record(o), d, r))
     }
     fn holds(&self) -> Vec<(HoldKey, Record, f64, bool)> {
         self.0

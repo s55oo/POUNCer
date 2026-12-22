@@ -62,14 +62,19 @@ class NativeProcessor:
                                delta=delta))
         return events
 
+    def _hold(self, obs, deadline, reset):
+        if self.last_observation and self.last_observation.sequence == obs.sequence:
+            obs = self.last_observation
+        return SimpleNamespace(observation=obs, deadline=deadline, force_original=reset)
+
+    def local_hold(self, key):
+        entry = self.core.hold(key) if key else None
+        return self._hold(*entry) if entry else None
+
     @property
     def local_call_holds(self):
-        holds = {}
-        for key, obs, deadline, reset in self.core.holds():
-            if self.last_observation and self.last_observation.sequence == obs.sequence:
-                obs = self.last_observation
-            holds[key] = SimpleNamespace(observation=obs, deadline=deadline, force_original=reset)
-        return holds
+        return {key: self._hold(obs, deadline, reset)
+                for key, obs, deadline, reset in self.core.holds()}
 
     def reset_source(self, source_id):
         self.core.reset(source_id, self.clock())

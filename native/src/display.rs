@@ -104,7 +104,7 @@ pub fn rank(values: Vec<Option<f64>>, reverse: bool) -> Vec<usize> {
     let mut order: Vec<_> = (0..values.len()).collect();
     order.sort_by(|&a, &b| match (values[a], values[b]) {
         (Some(x), Some(y)) => {
-            let cmp = x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal);
+            let cmp = x.partial_cmp(&y).unwrap_or_else(|| x.total_cmp(&y));
             if reverse {
                 cmp.reverse()
             } else {

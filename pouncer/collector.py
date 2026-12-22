@@ -231,7 +231,7 @@ class Collector:
         wire = self._wire(spot)
         header = parse_header(wire, self.engine.clock())
         key = self._template_key(source, header) if header else None
-        hold = self.engine.local_call_holds.get(key)
+        hold = self.engine.local_hold(key)
         received_at = spot.arrived or spot.received
         if hold is not None and (hold.force_original or
                 self.engine.clock() >= hold.deadline and received_at >= hold.deadline):
@@ -255,7 +255,7 @@ class Collector:
                 received_at=spot.arrived or spot.received)
         finally:
             self._active = None
-        hold = self.engine.local_call_holds.get(key)
+        hold = self.engine.local_hold(key)
         if hold is not None:
             # A stale/rejected repeat did not replace the held observation.
             if hold.observation is self.engine.last_observation:

@@ -965,6 +965,9 @@ class SpotProcessor:
         return dict(source=obs.source, input=spot.raw, observation=obs, outputs=outputs,
                     evaluation=dict(self.last_evaluation), delta=delta)
 
+    def local_hold(self, key):
+        return self.local_call_holds.get(key)
+
     def drain_local_holds(self, force=False, keys=None, through=None):
         """Release qualified/due work without admitting its observation again."""
         now = self.clock()

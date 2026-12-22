@@ -324,6 +324,63 @@ impl Engine {
     }
 }
 
+pub type HoldKey = (String, String, String, String, String);
+fn public_key(o: &Spot) -> HoldKey {
+    (
+        o.source.to_string(),
+        o.base.to_string(),
+        o.call.to_string(),
+        BANDS[o.band as usize].2.to_owned(),
+        o.mode.to_string(),
+    )
+}
+impl Engine {
+    pub fn hold(&self, (source, base, call, band, mode): HoldKey) -> Option<(Obs, f64, bool)> {
+        let b = BANDS.iter().position(|row| row.2 == band)? as u8;
+        let h = self
+            .holds
+            .get(&(source.into(), base.into(), (b, mode.into(), call.into())))?;
+        Some((h.obs.clone(), h.deadline, h.reset))
+    }
+    pub fn holds(&self) -> impl Iterator<Item = (HoldKey, Obs, f64, bool)> + '_ {
+        self.holds
+            .values()
+            .map(|h| (public_key(&h.obs), h.obs.clone(), h.deadline, h.reset))
+    }
+    pub fn set_contest_cw(&mut self, value: bool) {
+        self.cfg.contest_cw = value;
+    }
+    pub fn clear_repeats(&mut self) {
+        let keys: Vec<_> = self.repeats.all_keys().cloned().collect();
+        for key in keys {
+            self.repeats.remove(&key);
+        }
+    }
+    pub fn repeat_keys(&self) -> Vec<(String, String, String)> {
+        self.repeats
+            .all_keys()
+            .map(|(b, m, c)| (BANDS[*b as usize].2.into(), m.to_string(), c.to_string()))
+            .collect()
+    }
+    pub fn records(&self, which: &str) -> Vec<Obs> {
+        match which {
+            "latest" => self.latest.values().cloned().collect(),
+            "cw" => self.cw.values().cloned().collect(),
+            _ => self.measurements.values().cloned().collect(),
+        }
+    }
+    pub fn all_alignments(&mut self, t: f64) -> Vec<Alignment> {
+        self.prune(t);
+        let sources: HashSet<S> = self
+            .measurements
+            .values()
+            .map(|o| o.source.clone())
+            .chain(self.samples.all_keys().map(|k| k.0 .0.clone()))
+            .collect();
+        self.alignment(t, &sources.iter().map(|s| s.as_str()).collect::<Vec<_>>())
+    }
+}
+
 #[cfg(test)]
 mod stress {
     use super::*;
@@ -391,55 +448,5 @@ mod stress {
             start.elapsed()
         );
         assert_eq!(e.drain(3., false).len(), 512);
-    }
-}
-
-pub type HoldKey = (String, String, String, String, String);
-fn public_key(o: &Spot) -> HoldKey {
-    (
-        o.source.to_string(),
-        o.base.to_string(),
-        o.call.to_string(),
-        BANDS[o.band as usize].2.to_owned(),
-        o.mode.to_string(),
-    )
-}
-impl Engine {
-    pub fn holds(&self) -> impl Iterator<Item = (HoldKey, Obs, f64, bool)> + '_ {
-        self.holds
-            .values()
-            .map(|h| (public_key(&h.obs), h.obs.clone(), h.deadline, h.reset))
-    }
-    pub fn set_contest_cw(&mut self, value: bool) {
-        self.cfg.contest_cw = value;
-    }
-    pub fn clear_repeats(&mut self) {
-        let keys: Vec<_> = self.repeats.all_keys().cloned().collect();
-        for key in keys {
-            self.repeats.remove(&key);
-        }
-    }
-    pub fn repeat_keys(&self) -> Vec<(String, String, String)> {
-        self.repeats
-            .all_keys()
-            .map(|(b, m, c)| (BANDS[*b as usize].2.into(), m.to_string(), c.to_string()))
-            .collect()
-    }
-    pub fn records(&self, which: &str) -> Vec<Obs> {
-        match which {
-            "latest" => self.latest.values().cloned().collect(),
-            "cw" => self.cw.values().cloned().collect(),
-            _ => self.measurements.values().cloned().collect(),
-        }
-    }
-    pub fn all_alignments(&mut self, t: f64) -> Vec<Alignment> {
-        self.prune(t);
-        let sources: HashSet<S> = self
-            .measurements
-            .values()
-            .map(|o| o.source.clone())
-            .chain(self.samples.all_keys().map(|k| k.0 .0.clone()))
-            .collect();
-        self.alignment(t, &sources.iter().map(|s| s.as_str()).collect::<Vec<_>>())
     }
 }

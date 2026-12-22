@@ -393,34 +393,15 @@ impl Engine {
         if self.holds.is_empty() {
             return out;
         }
-        let keys = if self.trust_quality.is_some() {
-            self.holds
-                .iter()
-                .filter_map(|(k, h)| {
-                    if keys.is_some_and(|list| !list.contains(&public_key(&h.obs)))
-                        || through.is_some_and(|t| !h.reset && now >= h.deadline && t < h.deadline)
-                    {
-                        return None;
-                    }
-                    let o = &h.obs;
-                    let hz = o.hz
-                        - self
-                            .offset(&o.owner(), now, f64::INFINITY)
-                            .unwrap_or_default();
-                    (force
-                        || h.reset
-                        || now >= h.deadline
-                        || !self
-                            .local(o, hz, now, f64::INFINITY)
-                            .0
-                            .starts_with("pending-local-call"))
-                    .then(|| k.clone())
-                })
-                .collect()
-        } else {
-            self.ready_holds(now, force)
-        };
-        for k in keys {
+        for k in self.ready_holds(now, force) {
+            let h = &self.holds[&k];
+            if keys.is_some_and(|list| !list.contains(&public_key(&h.obs)))
+                || through.is_some_and(|t| !h.reset && now >= h.deadline && t < h.deadline)
+            {
+                // The queue watermark may advance without another observation.
+                self.changes.invalidate();
+                continue;
+            }
             let h = self.holds.shift_remove(&k).unwrap();
             let (deadline, reset) = (h.deadline, h.reset);
             let (o, d) = self.release(h, now);
@@ -433,6 +414,7 @@ impl Engine {
                         reset,
                     },
                 );
+                self.changes.invalidate();
                 self.completed = out;
                 return vec![];
             }

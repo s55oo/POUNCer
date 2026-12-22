@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 root = Path(__file__).resolve().parents[1]
 env = dict(os.environ, PYO3_PYTHON=sys.executable)
@@ -18,6 +19,10 @@ artifact, = (Path(f) for m in messages if m["reason"] == "compiler-artifact"
              and m["target"]["name"] == "_pouncer" for f in m["filenames"]
              if Path(f).suffix in (".dll", ".so", ".dylib"))
 dest = root / "pouncer" / ("_pouncer.pyd" if os.name == "nt" else "_pouncer.abi3.so")
-shutil.copyfile(artifact, dest)
+# Never overwrite a mapped extension in place (especially on signed macOS builds).
+with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+    staging = Path(tmp) / dest.name
+    shutil.copyfile(artifact, staging)
+    os.replace(staging, dest)
 subprocess.run([sys.executable, "-c", "from pouncer._pouncer import Processor"],
                cwd=root, check=True)
