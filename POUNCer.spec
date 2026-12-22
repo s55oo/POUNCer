@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+# First run python tools/build_native.py
 # Build with:  python -m PyInstaller --noconfirm POUNCer.spec
 # (build.bat and the GitHub Actions workflow both use this file - don't pass
 # command-line options to PyInstaller, they would regenerate it).
@@ -6,7 +7,15 @@
 # Antivirus false positives (Trojan:Win32/Wacatac.B!ml): see ARCHITECTURE.md
 # "Build & run". upx stays False - UPX packing is a common AV trigger.
 
+import os
+import subprocess
 import sys
+
+# A missing hidden import alone only produces a PyInstaller warning.
+subprocess.run(
+    [sys.executable, "-c", "from pouncer.native import NativeProcessor; NativeProcessor()"],
+    cwd=SPECPATH, env=dict(os.environ, POUNCER_ENGINE="rust"), check=True,
+)
 
 # the Sun Valley ttk theme (dark / light looks): Tcl files + sprites
 datas = [('native/engine/LICENSE', 'licenses/spot-engine'),

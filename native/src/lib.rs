@@ -126,6 +126,15 @@ impl Processor {
         callback: Option<Py<PyAny>>,
         f: impl FnOnce(&mut Engine) -> T,
     ) -> PyResult<T> {
+        let (result, failure) = self.run_captured(trust, callback, f);
+        failure.map_or(Ok(result), |(err, _)| Err(err))
+    }
+    fn run_captured<T>(
+        &mut self,
+        trust: f64,
+        callback: Option<Py<PyAny>>,
+        f: impl FnOnce(&mut Engine) -> T,
+    ) -> (T, Option<(PyErr, Obs)>) {
         self.0.trust_quality = Some(trust);
         let errors = Arc::new(Mutex::new(None));
         if let Some(cb) = callback {
@@ -133,14 +142,15 @@ impl Processor {
             self.0.admission = Some(Box::new(move |spot, line, call, hz| {
                 let mut obs = spot.clone();
                 obs.raw = line.to_vec();
+                let obs = Arc::new(obs);
                 Python::attach(|py| {
                     match cb
-                        .call1(py, (Record(Arc::new(obs)), call, hz))
+                        .call1(py, (Record(obs.clone()), call, hz))
                         .and_then(|v| v.is_truthy(py))
                     {
                         Ok(x) => Some(x),
                         Err(e) => {
-                            *slot.lock().unwrap() = Some(e);
+                            *slot.lock().unwrap() = Some((e, obs));
                             None
                         }
                     }
@@ -150,7 +160,7 @@ impl Processor {
         let result = f(&mut self.0);
         self.0.admission = None;
         let error = errors.lock().unwrap().take();
-        error.map_or(Ok(result), Err)
+        (result, error)
     }
 }
 #[pymethods]
@@ -176,6 +186,7 @@ impl Processor {
         trust: f64,
         received_at: Option<f64>,
         callback: Option<Py<PyAny>>,
+        failure_state: Option<&Bound<'p, PyDict>>,
     ) -> PyResult<ResultRow<'p>> {
         self.0.set_contest_cw(contest_cw);
         let role = match role {
@@ -185,7 +196,7 @@ impl Processor {
             "gocluster" => Role::Gc,
             _ => return Err(PyValueError::new_err("unknown source role")),
         };
-        let d = self.run(trust, callback, |e| {
+        let (d, failure) = self.run_captured(trust, callback, |e| {
             e.receive(
                 source,
                 role,
@@ -198,7 +209,19 @@ impl Processor {
                     received_at,
                 },
             )
-        })?;
+        });
+        if let Some((err, failed)) = failure {
+            if let Some(state) = failure_state {
+                // A due hold can fail before the incoming observation is accepted.
+                let (_, evaluation, _) = row(py, Some(failed), d)?;
+                if let Some(v) = evaluation {
+                    v.del_item("reason")?;
+                    state.set_item("evaluation", v)?;
+                }
+                state.set_item("observation", self.0.observation.clone().map(Record))?;
+            }
+            return Err(err);
+        }
         row(py, self.0.observation.clone(), d)
     }
     #[allow(clippy::too_many_arguments)]
@@ -274,13 +297,20 @@ impl Processor {
     fn snapshot(&mut self, t: f64) -> std::collections::HashMap<&'static str, usize> {
         self.0.snapshot(t)
     }
-    fn align(&mut self, t: f64) -> PyResult<String> {
-        serde_json::to_string(&self.0.all_alignments(t))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+    #[pyo3(signature = (t, sources=None))]
+    fn align(&mut self, t: f64, sources: Option<Vec<String>>) -> PyResult<String> {
+        let rows = match sources {
+            Some(ids) => self
+                .0
+                .alignment(t, &ids.iter().map(String::as_str).collect::<Vec<_>>()),
+            None => self.0.all_alignments(t),
+        };
+        serde_json::to_string(&rows).map_err(|e| PyValueError::new_err(e.to_string()))
     }
 }
 #[pymodule]
 fn _pouncer(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("API_VERSION", 1)?;
     m.add_class::<display::Evidence>()?;
     m.add_function(wrap_pyfunction!(display::score, m)?)?;
     m.add_function(wrap_pyfunction!(display::rank, m)?)?;

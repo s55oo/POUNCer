@@ -17,9 +17,10 @@ from . import traffic
 class Collector:
     def __init__(self, config=None, clock=None):
         from .confidence import CollectorEvidence
-        self.evidence = CollectorEvidence()
+        self.evidence = CollectorEvidence(clock) if clock else CollectorEvidence()
         self.engine = SpotProcessor(config, **({"clock": clock} if clock else {}))
         self.enabled = None
+        self.replay = None
         self.epochs = {}
         self.templates = OrderedDict()
         self.selected = OrderedDict()
@@ -140,6 +141,7 @@ class Collector:
         enabled = bool(getattr(app.cfg, "cluster_merge", True))
         if self.enabled is not None and enabled != self.enabled:
             self.engine = SpotProcessor(self.engine.config, clock=self.engine.clock)
+            self.replay = None
             self.templates.clear()
             self.epochs.clear()
             self.selected.clear()
@@ -229,7 +231,7 @@ class Collector:
                                confidence=conf, receivers=n)] if self.wanted(app, spot) else []
             return outputs + self.drain(app, through=spot.arrived or spot.received)
         wire = self._wire(spot)
-        header = parse_header(wire, self.engine.clock())
+        header = parse_header(wire, self.engine.clock(), epoch[1])
         key = self._template_key(source, header) if header else None
         hold = self.engine.local_hold(key)
         received_at = spot.arrived or spot.received
@@ -239,7 +241,7 @@ class Collector:
             # can replace it. Other timely queued evidence is learned first.
             released = self.drain(app, keys={key})
         receiver_wanted = self.wanted(app, spot, check_dx=False)
-        if header is not None:              # confidence evidence (v0.7.251): every receiver
+        if header is not None and not replay:
             try:
                 self.evidence.note(header.call, band_from_khz(header.frequency_hz / 1000),
                                    header.frequency_hz / 1000, header.origin,
@@ -344,27 +346,37 @@ class Collector:
         return self._remember(selected)
 
     def readmit(self, app):
+        """Collect replay results synchronously for callers without a Tk loop."""
+        return [s for batch in self.readmit_batches(app) for s in batch]
+
+    def readmit_batches(self, app):
         """Replay selected records or previously filtered candidates, not rejects.
 
         Deferred candidates may consult retained evidence but cannot add votes.
         Previously suppressed outliers and corrected-away aliases are absent.
         """
         self._sync(app)
-        now = self.engine.clock()
-        results = []
-        keys = set(app.spots)
-        for spot in list(self.selected.values()):
-            if now - spot.received <= 900 and spot.key not in keys and self.wanted(app, spot):
-                results.append(replace(spot, collector_routed=False, collector_selected=True))
+        # Yield even rejected candidates so Tk can budget a long scan.
+        # A newer live observation may replace a candidate between slices.
+        keys = {s.key for s in getattr(app, "_selected_pending", ())}
+        selected_snapshot = list(self.selected.items())
+        deferred_snapshot = list(self.deferred.items())
+        for key, spot in selected_snapshot:
+            if (self.selected.get(key) is spot and self.engine.clock() - spot.received <= 900
+                    and spot.key not in app.spots and spot.key not in keys and self.wanted(app, spot)):
                 keys.add(spot.key)
-        for spot in list(self.deferred.values()):
-            if now - spot.received > self.engine.config['max_age_seconds']:
-                continue
-            for selected in self.process(app, spot, replay=True):
-                if selected.key not in keys:
-                    results.append(selected)
-                    keys.add(selected.key)
-        return results
+                yield [replace(spot, collector_routed=False, collector_selected=True)]
+            else:
+                yield []
+        for key, spot in deferred_snapshot:
+            batch = []
+            if (self.deferred.get(key) is spot and
+                    self.engine.clock() - spot.received <= self.engine.config['max_age_seconds']):
+                for selected in self.process(app, spot, replay=True):
+                    if selected.key not in app.spots and selected.key not in keys:
+                        batch.append(selected)
+                        keys.add(selected.key)
+            yield batch
 
     def status(self):
         counts = self.engine.snapshot()

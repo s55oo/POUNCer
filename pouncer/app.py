@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import logging
 import os
 import dataclasses
@@ -397,10 +398,9 @@ def readmit_spots(app) -> int:
     if getattr(cfg, "cluster_merge", False) and incoming is not None:
         # Settings may be saved by an HTTP thread. Only the UI owner may
         # evaluate collector replay or mutate its evidence/selection state.
-        try:
-            incoming.put_nowait(("readmit",))
-        except queue.Full:
-            pass
+        if not hasattr(app, "_readmit_requested"):
+            app._readmit_requested = threading.Event()
+        app._readmit_requested.set()
         return 0  # admission happens asynchronously on the UI thread
     mem = getattr(app, "_spot_memory", None)
     spots = getattr(app, "spots", None)
@@ -545,6 +545,8 @@ class PouncerApp:
         self._collector_incoming = queue.Queue(maxsize=20000)
         self._drain_scheduled = False
         self._collector_drops = 0
+        self._readmit_requested = threading.Event()
+        self._selected_pending = deque()
         # cache/nonPublishedSpots.log: wanted spots that never reached port 10000
         from .unpublished import UnpublishedLog
         self._unpub = UnpublishedLog(config.run_history_dir or "cache")
@@ -3659,6 +3661,7 @@ class PouncerApp:
         out = {"spots": len(self.spots), "spots_in_per_min": round(p["spots_in"] / mins),
                "rbn_per_min": round(p["raw"] / mins), "queue": self.spot_queue.qsize(),
                "collector_queue": self._collector_incoming.qsize(),
+               "selected_pending": len(self._selected_pending),
                "team_queue": self._team_queue.qsize(),
                "collector_drops_total": self._collector_drops,
                "ticks_per_min": round(p["ticks"] / mins),
@@ -4260,7 +4263,12 @@ class PouncerApp:
         def due(n, deadline):
             return deadline is not None and n and n % 8 == 0 and time.perf_counter() >= deadline
 
-        replay_requested = False
+        # Keep a complete result batch even if it releases many holds.
+        # Pause selection at the high-water mark until publication catches up.
+        pending = getattr(self, "_selected_pending", None)
+        if pending is None:
+            pending = self._selected_pending = deque()
+        publishing_limit = 500
         incoming = getattr(self, "_collector_incoming", None)
         if incoming is not None:
             from .collector import Collector
@@ -4269,38 +4277,33 @@ class PouncerApp:
                 collector = self._collector = Collector(self._collector_policy())
             deadline = budget()
             for index in range(500):
-                if due(index, deadline):
+                if len(pending) >= publishing_limit or due(index, deadline):
                     break
                 try:
                     raw = incoming.get_nowait()
                 except queue.Empty:
                     break
-                if raw == ("readmit",):
-                    replay_requested = True
-                    continue
                 if isinstance(raw, tuple):
                     epoch = collector.epochs.get(raw[0])
                     if epoch is not None and epoch[0] == raw[1]:
                         collector.engine.reset_source(raw[0])
                     continue
-                for selected in collector.process(self, raw):
-                    try:
-                        self.spot_queue.put_nowait(selected)
-                    except queue.Full:
-                        break
-            for selected in collector.drain(self) if incoming.empty() else ():
-                try:
-                    self.spot_queue.put_nowait(selected)
-                except queue.Full:
-                    break
+                pending.extend(collector.process(self, raw))
+            if len(pending) < publishing_limit and incoming.empty():
+                pending.extend(collector.drain(self))
         got = 0
         drained = 0
         deadline = budget()
         while got < 500 and drained < 2000 and not due(drained, deadline):
-            try:
-                spot = self.spot_queue.get_nowait()
-            except queue.Empty:
-                break
+            if pending and drained % 2 == 0:
+                spot = pending.popleft()
+            else:
+                try:
+                    spot = self.spot_queue.get_nowait()
+                except queue.Empty:
+                    if not pending:
+                        break
+                    spot = pending.popleft()
             drained += 1
             if getattr(spot, "collector_routed", False):
                 continue  # this original was routed through the evidence queue
@@ -4373,24 +4376,33 @@ class PouncerApp:
         flush_unpublished(self)
         if got:
             self._dirty = True
-        if replay_requested:
-            if self.spot_queue.empty():
-                for selected in collector.readmit(self):
-                    try:
-                        self.spot_queue.put_nowait(selected)
-                    except queue.Full:
+        replay = None
+        if incoming is not None:
+            request = getattr(self, "_readmit_requested", None)
+            if request is not None and request.is_set():
+                request.clear()
+                collector.replay = (collector.readmit_batches(self) if timed
+                                    else iter((collector.readmit(self),)))
+            replay = collector.replay
+            if replay is not None:
+                # Leave room for live traffic even when every replay item
+                # is accepted. Never wait for the direct queue to go idle.
+                deadline = budget()
+                room = (publishing_limit - len(pending)) // 2
+                for index in range(500):
+                    if room <= 0 or due(index, deadline):
                         break
-            else:
-                # First commit the already selected records to the list, so
-                # replay cannot enqueue them a second time in the same tick.
-                try:
-                    incoming.put_nowait(("readmit",))
-                except queue.Full:
-                    pass
+                    batch = next(replay, None)
+                    if batch is None:
+                        replay = collector.replay = None
+                        break
+                    pending.extend(batch)
+                    room -= len(batch)
 
         if (timed and not self._drain_scheduled and
-                any(not q.empty() for q in (incoming, self.spot_queue, self._team_queue)
-                    if q is not None)):
+                (pending or replay is not None or
+                 any(not q.empty() for q in (incoming, self.spot_queue, self._team_queue)
+                     if q is not None))):
             self.root.after(5, self._continue_drain)
             self._drain_scheduled = True
 

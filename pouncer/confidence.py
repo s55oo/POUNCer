@@ -17,6 +17,7 @@ Clamped to 5 - 99. Shown in the list (Conf), sortable, Min Conf filter.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import time
 
 from .native import _pouncer
@@ -51,7 +52,7 @@ class Evidence:
 
     def __init__(self, clock=time.time) -> None:
         self.clock = clock
-        self._by = {}            # (call, band) -> {receiver: (kHz, t, Q, V)}
+        self._by = OrderedDict()            # (call, band) -> {receiver: (kHz, t, Q, V)}
 
     def note(self, call: str, band, khz: float, receiver: str, quality: int = 0,
              validated: bool = False, now: float | None = None) -> None:
@@ -59,8 +60,9 @@ class Evidence:
         key = ((call or "").upper(), band)
         rec = (receiver or "?").upper().split("-")[0]
         self._by.setdefault(key, {})[rec] = (float(khz), now, int(quality or 0), bool(validated))
+        self._by.move_to_end(key)
         if len(self._by) > MAX_CALLS:
-            self.prune(now)
+            self._by.popitem(last=False)
 
     def prune(self, now: float | None = None) -> None:
         now = self.clock() if now is None else now

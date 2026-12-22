@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 from .spot_processing import SpotProcessor as PythonProcessor
 
+# Bump together with native/src/lib.rs for incompatible binding changes.
+_API_VERSION = 1
 backend = os.environ.get("POUNCER_ENGINE", "auto").lower()
 if backend not in ("auto", "python", "rust"):
     raise ValueError("POUNCER_ENGINE must be auto, python or rust")
@@ -15,6 +17,9 @@ _pouncer = None
 if backend != "python":
     try:
         from . import _pouncer as extension
+        if getattr(extension, "API_VERSION", None) != _API_VERSION:
+            raise ImportError("Incompatible pouncer._pouncer binding. "
+                              "Rebuild with python tools/build_native.py")
         _pouncer = extension
     except ImportError:
         if backend == "rust":
@@ -33,11 +38,19 @@ class NativeProcessor:
 
     def process(self, source_id, role, line, history=False, admit=True,
                 received_at=None, replay=False):
+        self.last_observation = self.last_evaluation = None
         if received_at is not None and not math.isfinite(received_at):
             raise ValueError("received_at must be finite")
-        self.last_observation, self.last_evaluation, outputs = self.core.receive(
-            source_id, role, line, self.clock(), history, admit, replay,
-            self.config["contest_cw"], self.config["trust_quality"], received_at, self.admission)
+        failure = {}
+        try:
+            self.last_observation, self.last_evaluation, outputs = self.core.receive(
+                source_id, role, line, self.clock(), history, admit, replay,
+                self.config["contest_cw"], self.config["trust_quality"], received_at,
+                self.admission, failure)
+        except BaseException:
+            self.last_observation = failure.get("observation")
+            self.last_evaluation = failure.get("evaluation")
+            raise
         return outputs
 
     def confirmed_cw(self, call, band, frequency_hz):
@@ -83,8 +96,8 @@ class NativeProcessor:
         return self.core.snapshot(self.clock())
 
     def alignment_snapshot(self, source_ids=None):
-        return [r for r in json.loads(self.core.align(self.clock()))
-                if source_ids is None or r["source"] in source_ids]
+        sources = None if source_ids is None else sorted(set(source_ids))
+        return json.loads(self.core.align(self.clock(), sources))
 
     @property
     def counts(self):

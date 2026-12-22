@@ -23,6 +23,25 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(*results)
         return results[0][0]
 
+    def test_bounded_display_evidence(self):
+        from unittest.mock import patch
+        with patch("pouncer.confidence.MAX_CALLS", 2):
+            for cls in (Evidence, NativeEvidence):
+                evidence = cls(clock=lambda: self.now)
+                for call in ("K1A", "K1B", "K1A", "K1C"):
+                    evidence.note(call, "20m", 14020, "RX")
+                self.assertEqual([evidence.count(c, "20m", 14020)[0]
+                                  for c in ("K1A", "K1B", "K1C")], [1, 0, 1])
+
+    def test_alignment_requested_sources(self):
+        self.compare("rbn", line())
+        for ids in (None, [], ["missing", "rbn", "absent", "missing"]):
+            self.assertEqual(*(engine.alignment_snapshot(ids) for engine in self.engines))
+
+    def test_oversized_report(self):
+        for number in (b"9" * 4301, b"-" + b"0" * 5000 + b"12"):
+            self.compare("rbn", b"DX de X: 7000 K1A CW " + number + b" dB 1200Z")
+
     def test_mixed_routes(self):
         rng = random.Random(44)
         for engine in self.engines:

@@ -19,6 +19,18 @@ class AuditedBridgeTests(unittest.TestCase):
     setUp = bridge.CollectorBridgeTests.setUp
     spot = bridge.CollectorBridgeTests.spot
 
+    def test_raw_rbn_quality_text_and_replay_are_not_new_evidence(self):
+        from pouncer.confidence import WINDOW_S
+        from pouncer.collector import band_from_khz
+        spot = self.spot(role='rbn')
+        spot.raw_line = spot.raw_line.replace('CQ test', 'Q:9')
+        self.collector.process(self.app, spot)
+        key = (spot.dxcall, band_from_khz(spot.freq_khz), spot.freq_khz)
+        self.assertEqual(self.collector.evidence.count(*key), (1, 0, False))
+        self.now += WINDOW_S + 1
+        self.collector.process(self.app, spot, replay=True)
+        self.assertEqual(self.collector.evidence.count(*key), (0, 0, False))
+
     def test_synthetic_mirror_does_not_invent_an_independent_receiver(self):
         self.collector.process(self.app, self.spot())
         report = self.spot('W3LPL-10-#', 14020.7)

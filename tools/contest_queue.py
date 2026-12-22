@@ -43,7 +43,7 @@ def benchmark(path, count):
         loop.dooneevent(0)
     elapsed = time.perf_counter()-begin
     processed = app._collector.engine.snapshot()["received_lines"]
-    if processed != expected or not app.spot_queue.empty():
+    if processed != expected or not app.spot_queue.empty() or app._selected_pending:
         raise AssertionError("incomplete queue drain")
     durations.sort()
     print(json.dumps(dict(processed=processed, served=len(served), seconds=elapsed,

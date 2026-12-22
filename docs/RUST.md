@@ -31,8 +31,11 @@ with Python alone. No service, remote repo or shared library installation is req
 
 Use standard CPython with Tk, stable Rust and a linker. On Windows use the
 MSVC Rust target and Visual Studio C++ Build Tools. Run from the repository root.
-Rebuild when switching branches or changing Rust code. A stale local binary can
-otherwise load with newer Python code.
+Rebuild when switching branches or changing Rust code. Automatic mode
+falls back to Python when the binding API version is incompatible. Forced Rust
+mode and PyInstaller fail early. Bump the API version in both native/src/lib.rs
+and pouncer/native.py for incompatible changes. The version check cannot detect
+an older implementation with the same API.
 
 ```sh
 python tools/build_native.py
@@ -128,7 +131,7 @@ Linking and running the Windows executable, live N1MM interaction and a full
 contest on operator hardware remain unverified. The Windows workflow checks
 the packaged engine when run.
 
-## Verification summary
+## Initial migration verification
 
 Both backend runs discovered 1,055 tests and finished with no unexpected
 failures. Rust skipped 12, Python skipped 19 including the seven extension
@@ -139,3 +142,24 @@ its exact width assertion. All 21 Rust tests passed including two stress
 tests. Formatting and Clippy passed. PyInstaller 6.22.2 embedded both the
 extension and engine license. The frozen native check passed even with
 the parent shell forcing the Python fallback.
+
+## Follow-up audit
+
+Six independent reviews covered the wire parser, calibration, Python bridge,
+UI queues, CW decisions and packaging. Admission exceptions keep failed holds
+available for retry on both backends. Display confidence now uses the source
+role and ignores replay as fresh evidence. At 20,000 call and band pairs, new
+pairs evict the least recently updated pair.
+
+The UI alternates direct and selected spots. It pauses selection at 500 pending
+outputs and keeps the entire last batch, which can temporarily exceed 500.
+The status field `selected_pending` reports that backlog. Incoming queues remain
+bounded and can overflow under sustained overload. Filter replay runs in slices
+even when the direct queue stays busy.
+
+Run `python -m unittest tests.test_review_admit tests.test_review_queue
+tests.test_review_pack tests.test_native tests.test_collector_regressions`
+after rebuilding. The two replay traces still matched across 168,632 inputs.
+On the local Mac the Tk queue harness drained 20,000 inputs in 1.78 seconds,
+with 943 served and a 5.9 ms p99 callback duration. This measures the queue
+harness without full window rendering or live radio traffic.

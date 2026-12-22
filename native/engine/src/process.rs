@@ -103,9 +103,24 @@ impl Engine {
                 .is_some_and(|h| h.reset || (now >= h.deadline && o.at >= h.deadline))
         {
             if self.completed.len() < self.cfg.max_entries {
-                let h = self.holds.shift_remove(&o.hold_key()).unwrap();
-                let e = self.release(h, now);
-                self.completed.push(e)
+                let key = o.hold_key();
+                let h = self.holds.shift_remove(&key).unwrap();
+                let (deadline, reset) = (h.deadline, h.reset);
+                let (old, d) = self.release(h, now);
+                if d.reason == "admission-error" {
+                    // Retry the old payload before admitting any replacement.
+                    self.holds.insert(
+                        key,
+                        Hold {
+                            obs: old,
+                            deadline,
+                            reset,
+                        },
+                    );
+                    self.changes.invalidate();
+                    return d;
+                }
+                self.completed.push((old, d))
             } else {
                 self.inc("local_call_overflow");
                 allow = false

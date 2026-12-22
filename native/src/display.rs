@@ -1,6 +1,6 @@
 //! Display-only evidence is independent of selection and repeat suppression.
 use pyo3::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 struct Report {
     khz: f64,
@@ -11,11 +11,12 @@ struct Report {
 type Station = (String, Option<String>);
 #[pyclass]
 pub struct Evidence {
-    stations: HashMap<Station, HashMap<String, Report>>,
+    stations: HashMap<Station, (u64, HashMap<String, Report>)>,
+    recency: BTreeMap<u64, Station>,
     window: f64,
     tolerance: f64,
     limit: usize,
-    next_prune: f64,
+    sequence: u64,
 }
 
 #[pymethods]
@@ -27,7 +28,8 @@ impl Evidence {
             window,
             tolerance,
             limit,
-            next_prune: f64::NEG_INFINITY,
+            sequence: 0,
+            recency: BTreeMap::new(),
         }
     }
     fn note(
@@ -39,7 +41,13 @@ impl Evidence {
         quality: i64,
         validated: bool,
     ) {
-        self.stations.entry(station).or_default().insert(
+        // Evict one least recently updated station without scanning all live reports.
+        self.sequence += 1;
+        self.recency.insert(self.sequence, station.clone());
+        let (previous, reports) = self.stations.entry(station).or_default();
+        self.recency.remove(previous);
+        *previous = self.sequence;
+        reports.insert(
             receiver,
             Report {
                 khz,
@@ -48,22 +56,26 @@ impl Evidence {
                 validated,
             },
         );
-        if self.stations.len() > self.limit && at >= self.next_prune {
-            self.prune(at)
+        if self.stations.len() > self.limit {
+            let (_, oldest) = self.recency.pop_first().unwrap();
+            self.stations.remove(&oldest);
         }
     }
     fn prune(&mut self, now: f64) {
-        self.next_prune = now + 1.0;
-        self.stations.retain(|_, reports| {
+        self.stations.retain(|_, (sequence, reports)| {
             reports.retain(|_, r| now - r.at <= self.window);
-            !reports.is_empty()
+            if reports.is_empty() {
+                self.recency.remove(sequence);
+                return false;
+            }
+            true
         });
     }
     fn count(&self, station: Station, khz: f64, now: f64) -> (usize, i64, bool) {
         self.stations
             .get(&station)
             .into_iter()
-            .flat_map(|m| m.values())
+            .flat_map(|(_, m)| m.values())
             .filter(|r| now - r.at <= self.window && (khz - r.khz).abs() <= self.tolerance)
             .fold((0, 0, false), |(n, q, v), r| {
                 (n + 1, q.max(r.quality), v || r.validated)

@@ -147,9 +147,13 @@ def parse_spot(line, now, role='cluster'):
     if mode != 'UNKNOWN' and len(parts) == 2:
         report_match = _REPORT.match(parts[1])
         if report_match:
-            value = int(report_match.group(1))
-            if -200 <= value <= 200:
-                report = value
+            # Bound conversion even for malformed reports with thousands of digits.
+            raw = report_match.group(1)
+            digits = raw.lstrip(b'+-0')
+            if len(digits) <= 3:
+                value = int(digits or b'0')
+                if value <= 200:
+                    report = -value if raw.startswith(b'-') else value
     observed = None
     stamp = _STAMP.search(tail)
     if stamp and int(stamp.group(1)) < 24:
@@ -956,8 +960,14 @@ class SpotProcessor:
             force_original = hold.force_original or due and group is None
             if due and force_original and not hold.force_original:
                 self.counts['local_call_expired'] += 1
-            outputs = self._select_output(obs, now, allow_hold=False,
-                                          force_original=force_original, reference_before=cutoff)
+            try:
+                outputs = self._select_output(obs, now, allow_hold=False,
+                                              force_original=force_original, reference_before=cutoff)
+            except Exception:
+                # A failed admission is retryable. Count only completed releases.
+                self.counts.clear()
+                self.counts.update(before)
+                raise
             if self.last_evaluation.get('call') == spot.call and not self.last_evaluation.get('held'):
                 self.last_evaluation['reason'] = ('local-call-reset' if hold.force_original
                                                    else 'local-call-timeout' if due else reason)
@@ -988,8 +998,12 @@ class SpotProcessor:
             if not (force or hold.force_original or now >= hold.deadline or
                     not reason.startswith('pending-local-call')):
                 continue
+            try:
+                events.append(self._release_local_hold(hold, now))
+            except Exception:
+                self._completed_local_holds = events
+                raise
             del self.local_call_holds[key]
-            events.append(self._release_local_hold(hold, now))
         return events
 
     def process(self, source_id, role, line, history=False, admit=True,
@@ -1027,8 +1041,8 @@ class SpotProcessor:
             if old is not None and (old.force_original or
                                     now >= old.deadline and obs.at >= old.deadline):
                 if len(self._completed_local_holds) < self.config['max_entries']:
-                    del self.local_call_holds[key]
                     self._completed_local_holds.append(self._release_local_hold(old, now))
+                    del self.local_call_holds[key]
                     self.last_evaluation = None
                 else:
                     # The relay drains before each input. Direct API users
