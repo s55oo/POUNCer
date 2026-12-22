@@ -90,6 +90,7 @@ struct Conflict {
 }
 #[derive(Debug, Default, Clone)]
 pub struct Decision {
+    pub delta: HashMap<Label, usize>,
     pub reason: Label,
     pub detail: Label,
     pub basis: Label,
@@ -117,7 +118,7 @@ impl Decision {
     }
 }
 pub type Event = (Arc<Spot>, Decision);
-pub type Admission = Box<dyn Fn(&Spot, &[u8], &str, f64) -> bool + Send>;
+pub type Admission = Box<dyn Fn(&Spot, &[u8], &str, f64) -> Option<bool> + Send>;
 #[derive(Default)]
 pub struct Options {
     pub admit: bool,
@@ -415,8 +416,12 @@ impl Engine {
             .map(|(b, m, c)| (BANDS[*b as usize].2.into(), m.to_string(), c.to_string()))
             .collect()
     }
-    pub fn measurement_count(&self) -> usize {
-        self.measurements.len()
+    pub fn records(&self, which: &str) -> Vec<Obs> {
+        match which {
+            "latest" => self.latest.values().cloned().collect(),
+            "cw" => self.cw.values().cloned().collect(),
+            _ => self.measurements.values().cloned().collect(),
+        }
     }
     pub fn all_alignments(&mut self, t: f64) -> Vec<Alignment> {
         self.prune(t);

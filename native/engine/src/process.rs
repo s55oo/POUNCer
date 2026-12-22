@@ -147,7 +147,20 @@ impl Engine {
         }
         if opt.replay {
             return if opt.admit {
-                self.reselect(&o.with_wire(line), now)
+                let deadline = o.at + self.cfg.local_call_hold_seconds;
+                if role == Role::Local && now >= deadline {
+                    self.release(
+                        Hold {
+                            obs: o.with_wire(line),
+                            deadline,
+                            reset: false,
+                        },
+                        now,
+                    )
+                    .1
+                } else {
+                    self.reselect(&o.with_wire(line), now)
+                }
             } else {
                 Decision::default()
             };
@@ -302,6 +315,23 @@ impl Engine {
         )
     }
     fn release(&mut self, h: Hold, now: f64) -> Event {
+        if self.trust_quality.is_none() {
+            return self.release_inner(h, now);
+        }
+        let before = self.counts.clone();
+        let (o, mut d) = self.release_inner(h, now);
+        if d.reason == "admission-error" {
+            self.counts = before;
+        } else {
+            d.delta = self
+                .counts
+                .iter()
+                .map(|(&k, &v)| (k, v - before.get(k).copied().unwrap_or_default()))
+                .collect();
+        }
+        (o, d)
+    }
+    fn release_inner(&mut self, h: Hold, now: f64) -> Event {
         let o = h.obs;
         let due = now >= h.deadline;
         let before = if due { h.deadline } else { f64::INFINITY };
@@ -337,7 +367,7 @@ impl Engine {
             .choose(&self.groups(&pop, Some(&o), None, now))
             .map(|g| (g.hz, g.basis("corroborated")));
         let mut d = self.select(&o, now, false, original, before, (&o.raw, current));
-        if d.call == o.call && !d.held {
+        if d.reason != "admission-error" && d.call == o.call && !d.held {
             d.reason = if h.reset {
                 "local-call-reset"
             } else if due {
@@ -392,7 +422,21 @@ impl Engine {
         };
         for k in keys {
             let h = self.holds.shift_remove(&k).unwrap();
-            out.push(self.release(h, now))
+            let (deadline, reset) = (h.deadline, h.reset);
+            let (o, d) = self.release(h, now);
+            if d.reason == "admission-error" {
+                self.holds.insert(
+                    k,
+                    Hold {
+                        obs: o,
+                        deadline,
+                        reset,
+                    },
+                );
+                self.completed = out;
+                return vec![];
+            }
+            out.push((o, d))
         }
         out
     }
@@ -471,13 +515,15 @@ impl Engine {
             }
         }
         d.proposal = d.hz;
-        if self
-            .admission
-            .as_ref()
-            .is_some_and(|f| !f(o, line, &d.call, d.hz))
-        {
-            self.inc("filtered_outputs");
-            return d.stop("filtered", false);
+        if let Some(f) = &self.admission {
+            match f(o, line, &d.call, d.hz) {
+                None => return d.stop("admission-error", false),
+                Some(false) => {
+                    self.inc("filtered_outputs");
+                    return d.stop("filtered", false);
+                }
+                Some(true) => {}
+            }
         }
         let ep = (o.band, d.call.clone());
         let mut id = (o.band, o.mode.clone(), d.call.clone());

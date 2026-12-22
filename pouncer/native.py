@@ -22,13 +22,14 @@ if backend != "python":
 
 
 class NativeProcessor:
-    def __init__(self, config=None, clock=time.time):
+    def __init__(self, config=None, clock=time.time, admission=None):
         self.config = PythonProcessor(config, clock=clock).config
         self.clock = clock
         settings = self.config.copy()
         settings.pop("trust_quality")
         self.core = _pouncer.Processor(json.dumps(settings))
-        self.admission = self.last_evaluation = self.last_observation = None
+        self.admission = admission
+        self.last_evaluation = self.last_observation = None
 
     def process(self, source_id, role, line, history=False, admit=True,
                 received_at=None, replay=False):
@@ -52,13 +53,13 @@ class NativeProcessor:
 
     def drain_local_holds(self, force=False, keys=None, through=None):
         events = []
-        for obs, evaluation, outputs in self.core.drain(
+        for (obs, evaluation, outputs), delta in self.core.drain(
                 self.clock(), force, self.config["trust_quality"],
                 None if keys is None else list(keys), through, self.admission):
             self.last_evaluation = evaluation
             events.append(dict(source=obs.source, input=obs.raw, observation=obs,
                                evaluation=evaluation, outputs=outputs,
-                               delta={"stale_spots": int(evaluation["reason"] == "local-call-stale")}))
+                               delta=delta))
         return events
 
     @property
@@ -90,7 +91,20 @@ class NativeProcessor:
 
     @property
     def measurements(self):
-        return range(self.core.measurements())
+        return self._records("measurements")
+
+    def _records(self, name):
+        return {(o.source, o.origin, o.call, o.band, o.mode): o for o in self.core.records(name)}
+
+    @property
+    def latest(self):
+        return {(o.band, o.mode, o.call): o for o in self.core.records("latest")}
+
+    @property
+    def cw_reports(self):
+        class Reports(dict):
+            limit = self.config["cw_max_entries"]
+        return Reports(self._records("cw"))
 
 
 SpotProcessor = NativeProcessor if _pouncer else PythonProcessor

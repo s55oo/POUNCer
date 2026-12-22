@@ -131,14 +131,14 @@ pub(super) fn evidence(line: &[u8], source: &str, role: Role, at: f64) -> Option
             .min(99) as u8
     });
     let split = q.is_some_and(|c| c[2].contains(&b'*'));
-    let confidence = if role == Role::Gc
-        && (line.len() >= 65 || SHORT.is_match(line))
-        && h.get(4)?.start() == 39
-    {
-        CONF.captures(line).map(|c| c[1][0])
-    } else {
-        None
-    };
+    let end = line.strip_suffix(b"\n").unwrap_or(line);
+    let confidence =
+        if role == Role::Gc && (line.len() >= 65 || SHORT.is_match(end)) && h.get(4)?.start() == 39
+        {
+            CONF.captures(end).map(|c| c[1][0])
+        } else {
+            None
+        };
     let skimmer = mode == "CW"
         && (matches!(role, Role::Local | Role::Rbn) || orig.ends_with("-#") || report.is_some());
     Some(Spot {

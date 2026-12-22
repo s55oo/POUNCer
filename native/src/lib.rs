@@ -85,7 +85,7 @@ fn row(py: Python<'_>, o: Option<Obs>, d: Decision) -> PyResult<ResultRow<'_>> {
     v.set_item("frequency_basis", d.basis)?;
     v.set_item("held", d.held)?;
     v.set_item("reason", d.reason)?;
-    if let Some(r) = &rec {
+    if let Some(r) = rec.as_ref().filter(|_| d.reason != "local-call-stale") {
         v.set_item("receiver", r.origin())?;
         let pending = d.reason.starts_with("pending-local-call");
         if !pending {
@@ -137,10 +137,10 @@ impl Processor {
                         .call1(py, (Record(Arc::new(obs)), call, hz))
                         .and_then(|v| v.is_truthy(py))
                     {
-                        Ok(x) => x,
+                        Ok(x) => Some(x),
                         Err(e) => {
                             *slot.lock().unwrap() = Some(e);
-                            false
+                            None
                         }
                     }
                 })
@@ -207,12 +207,20 @@ impl Processor {
         keys: Option<Vec<HoldKey>>,
         through: Option<f64>,
         callback: Option<Py<PyAny>>,
-    ) -> PyResult<Vec<ResultRow<'p>>> {
+    ) -> PyResult<
+        Vec<(
+            ResultRow<'p>,
+            std::collections::HashMap<&'static str, usize>,
+        )>,
+    > {
         self.run(trust, callback, |e| {
             e.drain_matching(now, force, keys.as_deref(), through)
         })?
         .into_iter()
-        .map(|(o, d)| row(py, Some(o), d))
+        .map(|(o, mut d)| {
+            let delta = std::mem::take(&mut d.delta);
+            Ok((row(py, Some(o), d)?, delta))
+        })
         .collect()
     }
     fn confirm<'p>(
@@ -244,8 +252,8 @@ impl Processor {
     fn repeats(&self) -> Vec<(String, String, String)> {
         self.0.repeat_keys()
     }
-    fn measurements(&self) -> usize {
-        self.0.measurement_count()
+    fn records(&self, which: &str) -> Vec<Record> {
+        self.0.records(which).into_iter().map(Record).collect()
     }
     fn snapshot(&mut self, t: f64) -> std::collections::HashMap<&'static str, usize> {
         self.0.snapshot(t)
