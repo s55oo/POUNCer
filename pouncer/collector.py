@@ -81,7 +81,7 @@ class Collector:
         from .bands import band_hidden
         return not band_hidden(cfg, spot.freq_khz)
 
-    def _convert(self, spot, output):
+    def _convert(self, spot, output, evaluation=None):
         parsed = parse_header(output, self.engine.clock())
         if parsed is None:
             return replace(spot, collector_routed=False, collector_selected=True)
@@ -98,9 +98,14 @@ class Collector:
             # is evidence serialization, not a display format - lay it out
             # the same DXSpider way a real telnet line already looks.
             raw_line = dx_line(spot.spotter, freq_khz, parsed.call, self._comment(spot), spot.time_utc)
-        conf, n = self.confidence_of(parsed.call, freq_khz, corrected=parsed.call != spot.dxcall)
+        if evaluation is None:
+            evaluation = self.engine.last_evaluation or {}
+        corrected = spot.collector_corrected or parsed.call != spot.dxcall
+        backed = evaluation.get("frequency_basis") in ("corroborated", "gocluster")
+        conf, n = self.confidence_of(parsed.call, freq_khz, corrected=corrected, backed=backed)
         return replace(spot, dxcall=parsed.call, freq_khz=freq_khz,
                        raw_line=raw_line, collector_routed=False, collector_selected=True,
+                       collector_corrected=corrected, collector_backed=backed,
                        confidence=conf, receivers=n)
 
     def refresh(self, app, call, freq_khz):
@@ -124,17 +129,17 @@ class Collector:
             if s.dxcall.upper() != call or abs(s.freq_khz - freq_khz) > 0.5:
                 continue
             n, q, v = self.evidence.count(call, band_from_khz(s.freq_khz), s.freq_khz)
-            new = score(n, q, v, backed=n >= 2, person=not s.spotter.endswith("-#") and n == 0)
+            new = score(n, q, v, backed=s.collector_backed, corrected=s.collector_corrected,
+                        person=not s.spotter.endswith("-#") and n == 0)
             if new != s.confidence or n != s.receivers:
                 s.confidence, s.receivers = new, n
                 app._dirty = True
 
-    def confidence_of(self, call, freq_khz, corrected=False, person=False):
+    def confidence_of(self, call, freq_khz, corrected=False, person=False, backed=False):
         """(0 - 100, receivers) for this call here now - see confidence.py."""
         from .confidence import score
         n, q, v = self.evidence.count(call, band_from_khz(freq_khz), freq_khz)
-        basis = (self.engine.last_evaluation or {}).get("frequency_basis", "")
-        return score(n, q, v, backed=basis in ("corroborated", "gocluster"),
+        return score(n, q, v, backed=backed,
                      corrected=corrected, person=person), n
 
     def _sync(self, app):
@@ -241,15 +246,6 @@ class Collector:
             # can replace it. Other timely queued evidence is learned first.
             released = self.drain(app, keys={key})
         receiver_wanted = self.wanted(app, spot, check_dx=False)
-        if header is not None and not replay:
-            try:
-                self.evidence.note(header.call, band_from_khz(header.frequency_hz / 1000),
-                                   header.frequency_hz / 1000, header.origin,
-                                   getattr(header, "quality", 0),
-                                   getattr(header, "confidence", "") == "V")
-                self.refresh(app, header.call, header.frequency_hz / 1000)
-            except Exception:  # noqa: BLE001 - evidence must not stop the spots
-                pass
         self._active = (source, wire, spot)
         try:
             outputs = self.engine.process(
@@ -265,6 +261,16 @@ class Collector:
         else:
             self.templates.pop(key, None)
         evaluation = self.engine.last_evaluation or {}
+        if (header is not None and not replay and
+                evaluation.get('reason') not in ('too-old', 'time-in-future')):
+            try:
+                self.evidence.note(header.call, band_from_khz(header.frequency_hz / 1000),
+                                   header.frequency_hz / 1000, header.origin,
+                                   getattr(header, "quality", 0),
+                                   getattr(header, "confidence", "") == "V")
+                self.refresh(app, header.call, header.frequency_hz / 1000)
+            except Exception:  # noqa: BLE001 - evidence must not stop the spots
+                pass
         deferred_key = self._deferred_key(spot)
         if not receiver_wanted:
             self._put(self.deferred, deferred_key, spot)
@@ -278,7 +284,7 @@ class Collector:
         selected = [self._convert(spot, output) for output in outputs]
         obs = self.engine.last_observation
         if obs is not None and not replay:
-            if evaluation.get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation'):
+            if evaluation.get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation', 'trial-alias'):
                 self._wait_for_cw(obs, spot)
             elif not receiver_wanted:
                 released.extend(self._confirm_waiting_cw(app, obs))
@@ -334,14 +340,14 @@ class Collector:
                 continue
             if not event['delta'].get('stale_spots'):
                 self._note_observation(app, template, event['evaluation'])
-            if event['evaluation'].get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation'):
+            if event['evaluation'].get('reason') in ('cw-conflict-unconfirmed', 'cw-awaiting-confirmation', 'trial-alias'):
                 self._wait_for_cw(event['observation'], template)
             for output in event['outputs']:
-                selected.append(self._convert(template, output))
+                selected.append(self._convert(template, output, event['evaluation']))
             if event['evaluation'].get('reason') == 'filtered':
                 evaluation = event['evaluation']
                 candidate = self._convert(template, header.render(
-                    evaluation['frequency_hz'], evaluation['call']))
+                    evaluation['frequency_hz'], evaluation['call']), evaluation)
                 self._put(self.deferred, self._deferred_key(template), candidate)
         return self._remember(selected)
 

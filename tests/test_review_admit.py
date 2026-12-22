@@ -57,3 +57,30 @@ class AdmissionFailures(unittest.TestCase):
             engine.admission = None
             self.assertEqual([e["outputs"] for e in engine.drain_local_holds()], [[old]])
             self.assertEqual(engine.drain_local_holds(), [])
+
+    def test_failed_release_preserves_first_receiver_and_diagnostics(self):
+        for same_key in (False, True):
+            evaluations = []
+            for cls in (PythonProcessor, NativeProcessor):
+                self.now = START
+                engine = cls(clock=lambda: self.now)
+                engine.process("cluster", "cluster", line("S53M", 7010, "DL1AAA"))
+                first = line("S53MM", 7010.1, "K1AAA-#")
+                engine.process("local", "local", first)
+                engine.process("local", "local", line("S53MM", 7010.1, "K2BBB-#"))
+                self.now += 5
+
+                def reject(obs, call, hz):
+                    raise ValueError("filter")
+
+                engine.admission = reject
+                with self.assertRaisesRegex(ValueError, "filter"):
+                    if same_key:
+                        engine.process("local", "local", first)
+                    else:
+                        engine.drain_local_holds()
+                evaluations.append(engine.last_evaluation)
+                engine.admission = None
+                events = engine.drain_local_holds()
+                self.assertEqual([e["outputs"] for e in events], [[first], []])
+            self.assertEqual(*evaluations)

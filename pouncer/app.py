@@ -4295,16 +4295,20 @@ class PouncerApp:
         drained = 0
         deadline = budget()
         while got < 500 and drained < 2000 and not due(drained, deadline):
-            if pending and drained % 2 == 0:
-                spot = pending.popleft()
-            else:
+            from_collector = bool(pending) and drained % 2 == 0
+            if not from_collector:
                 try:
                     spot = self.spot_queue.get_nowait()
                 except queue.Empty:
                     if not pending:
                         break
-                    spot = pending.popleft()
+                    from_collector = True
             drained += 1
+            if from_collector:
+                spot = pending.popleft()
+                # Settings can change between selection and publication.
+                if not collector.wanted(self, spot):
+                    continue
             if getattr(spot, "collector_routed", False):
                 continue  # this original was routed through the evidence queue
             if not spot.time_utc:     # N1MM / some cluster spots carry no time

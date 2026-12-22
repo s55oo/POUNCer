@@ -117,6 +117,19 @@ fn row(py: Python<'_>, o: Option<Obs>, d: Decision) -> PyResult<ResultRow<'_>> {
     }
     Ok((rec, Some(v), out))
 }
+fn record_failure(
+    py: Python<'_>,
+    state: &Bound<'_, PyDict>,
+    failed: Obs,
+    d: Decision,
+) -> PyResult<()> {
+    let (_, evaluation, _) = row(py, Some(failed), d)?;
+    if let Some(v) = evaluation {
+        v.del_item("reason")?;
+        state.set_item("evaluation", v)?;
+    }
+    Ok(())
+}
 #[pyclass(unsendable)]
 struct Processor(Engine);
 impl Processor {
@@ -213,11 +226,7 @@ impl Processor {
         if let Some((err, failed)) = failure {
             if let Some(state) = failure_state {
                 // A due hold can fail before the incoming observation is accepted.
-                let (_, evaluation, _) = row(py, Some(failed), d)?;
-                if let Some(v) = evaluation {
-                    v.del_item("reason")?;
-                    state.set_item("evaluation", v)?;
-                }
+                record_failure(py, state, failed, d)?;
                 state.set_item("observation", self.0.observation.clone().map(Record))?;
             }
             return Err(err);
@@ -234,21 +243,29 @@ impl Processor {
         keys: Option<Vec<HoldKey>>,
         through: Option<f64>,
         callback: Option<Py<PyAny>>,
+        failure_state: &Bound<'p, PyDict>,
     ) -> PyResult<
         Vec<(
             ResultRow<'p>,
             std::collections::HashMap<&'static str, usize>,
         )>,
     > {
-        self.run(trust, callback, |e| {
-            e.drain_matching(now, force, keys.as_deref(), through)
-        })?
-        .into_iter()
-        .map(|(o, mut d)| {
-            let delta = std::mem::take(&mut d.delta);
-            Ok((row(py, Some(o), d)?, delta))
-        })
-        .collect()
+        let ((events, decision), failure) = self.run_captured(trust, callback, |e| {
+            e.drain_matching_captured(now, force, keys.as_deref(), through)
+        });
+        if let Some((err, failed)) = failure {
+            if let Some(d) = decision {
+                record_failure(py, failure_state, failed, d)?;
+            }
+            return Err(err);
+        }
+        events
+            .into_iter()
+            .map(|(o, mut d)| {
+                let delta = std::mem::take(&mut d.delta);
+                Ok((row(py, Some(o), d)?, delta))
+            })
+            .collect()
     }
     fn confirm<'p>(
         &mut self,
@@ -310,7 +327,7 @@ impl Processor {
 }
 #[pymodule]
 fn _pouncer(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("API_VERSION", 1)?;
+    m.add("API_VERSION", 2)?;
     m.add_class::<display::Evidence>()?;
     m.add_function(wrap_pyfunction!(display::score, m)?)?;
     m.add_function(wrap_pyfunction!(display::rank, m)?)?;

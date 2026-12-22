@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from .spot_processing import SpotProcessor as PythonProcessor
 
 # Bump together with native/src/lib.rs for incompatible binding changes.
-_API_VERSION = 1
+_API_VERSION = 2
 backend = os.environ.get("POUNCER_ENGINE", "auto").lower()
 if backend not in ("auto", "python", "rust"):
     raise ValueError("POUNCER_ENGINE must be auto, python or rust")
@@ -17,7 +17,9 @@ _pouncer = None
 if backend != "python":
     try:
         from . import _pouncer as extension
-        if getattr(extension, "API_VERSION", None) != _API_VERSION:
+        if (getattr(extension, "API_VERSION", None) != _API_VERSION or
+                not all(callable(getattr(extension, name, None))
+                        for name in ("Processor", "Evidence", "rank", "score"))):
             raise ImportError("Incompatible pouncer._pouncer binding. "
                               "Rebuild with python tools/build_native.py")
         _pouncer = extension
@@ -66,9 +68,15 @@ class NativeProcessor:
 
     def drain_local_holds(self, force=False, keys=None, through=None):
         events = []
-        for (obs, evaluation, outputs), delta in self.core.drain(
+        failure = {}
+        try:
+            rows = self.core.drain(
                 self.clock(), force, self.config["trust_quality"],
-                None if keys is None else list(keys), through, self.admission):
+                None if keys is None else list(keys), through, self.admission, failure)
+        except BaseException:
+            self.last_evaluation = failure.get("evaluation")
+            raise
+        for (obs, evaluation, outputs), delta in rows:
             self.last_evaluation = evaluation
             events.append(dict(source=obs.source, input=obs.raw, observation=obs,
                                evaluation=evaluation, outputs=outputs,

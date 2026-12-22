@@ -40,6 +40,20 @@ class QueueReviewTests(unittest.TestCase):
         self.assertCountEqual([s.dxcall for s in self.served],
                               [s.dxcall for s in selected] + [self.spot.dxcall])
 
+    def test_pending_replay_rechecks_current_receiver_filter(self):
+        from pouncer.app import readmit_spots
+        app = self.app
+        app._collector._remember([self.spot, replace(self.spot, dxcall="K1ABC")])
+        readmit_spots(app)
+        app._drain_spots()
+        self.assertEqual(len(app._selected_pending), 2)
+        app.spotter_filter = SimpleNamespace(accept=lambda call: False)
+        readmit_spots(app)
+        app._drain_spots()
+        self.assertFalse(app._selected_pending)
+        self.assertFalse(self.served)
+        self.assertFalse(app.spots)
+
     def test_readmission_takes_slices_and_progresses_while_busy(self):
         from pouncer.app import readmit_spots
         app = self.app

@@ -104,12 +104,13 @@ impl Engine {
         {
             if self.completed.len() < self.cfg.max_entries {
                 let key = o.hold_key();
-                let h = self.holds.shift_remove(&key).unwrap();
+                let (index, _, h) = self.holds.shift_remove_full(&key).unwrap();
                 let (deadline, reset) = (h.deadline, h.reset);
                 let (old, d) = self.release(h, now);
                 if d.reason == "admission-error" {
                     // Retry the old payload before admitting any replacement.
-                    self.holds.insert(
+                    self.holds.shift_insert(
+                        index,
                         key,
                         Hold {
                             obs: old,
@@ -403,10 +404,19 @@ impl Engine {
         keys: Option<&[HoldKey]>,
         through: Option<f64>,
     ) -> Vec<Event> {
+        self.drain_matching_captured(now, force, keys, through).0
+    }
+    pub fn drain_matching_captured(
+        &mut self,
+        now: f64,
+        force: bool,
+        keys: Option<&[HoldKey]>,
+        through: Option<f64>,
+    ) -> (Vec<Event>, Option<Decision>) {
         self.prune(now);
         let mut out = std::mem::take(&mut self.completed);
         if self.holds.is_empty() {
-            return out;
+            return (out, None);
         }
         for k in self.ready_holds(now, force) {
             let h = &self.holds[&k];
@@ -417,11 +427,12 @@ impl Engine {
                 self.changes.invalidate();
                 continue;
             }
-            let h = self.holds.shift_remove(&k).unwrap();
+            let (index, _, h) = self.holds.shift_remove_full(&k).unwrap();
             let (deadline, reset) = (h.deadline, h.reset);
             let (o, d) = self.release(h, now);
             if d.reason == "admission-error" {
-                self.holds.insert(
+                self.holds.shift_insert(
+                    index,
                     k,
                     Hold {
                         obs: o,
@@ -431,11 +442,11 @@ impl Engine {
                 );
                 self.changes.invalidate();
                 self.completed = out;
-                return vec![];
+                return (vec![], Some(d));
             }
             out.push((o, d))
         }
-        out
+        (out, None)
     }
     fn select(
         &mut self,

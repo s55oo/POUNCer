@@ -97,6 +97,8 @@ class Spot:
     history: bool = False
     collector_routed: bool = False
     collector_selected: bool = False
+    collector_corrected: bool = False
+    collector_backed: bool = False
 
     @property
     def key(self) -> tuple[str, int]:
